@@ -3,7 +3,7 @@ import { collection, getDocs, doc, getDoc, query, where, setDoc, onSnapshot } fr
 import { db, auth, googleProvider, signInWithPopup, signOut } from './firebase';
 import { onAuthStateChanged, GoogleAuthProvider } from 'firebase/auth';
 import { isDatabaseEmpty, seedDummyData } from './utils/seeder';
-import { Menu } from 'lucide-react';
+import { Menu, Sun, Moon } from 'lucide-react';
 
 // Import Views
 import LandingPage from './components/LandingPage';
@@ -75,6 +75,33 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  // Theme State
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('rf_theme');
+      if (saved) return saved === 'dark';
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (isDarkMode) {
+        document.documentElement.classList.add('dark');
+        localStorage.setItem('rf_theme', 'dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+        localStorage.setItem('rf_theme', 'light');
+      }
+    } catch (e) {
+      console.error('Theme sync error:', e);
+    }
+  }, [isDarkMode]);
+
+  const toggleTheme = () => setIsDarkMode(prev => !prev);
 
   // Authentication State Model
   const [authState, setAuthState] = useState<
@@ -453,7 +480,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-gray-50 font-sans" id="admin-shell">
+    <div className="flex h-screen w-screen overflow-hidden bg-gray-50 dark:bg-gray-950 font-sans transition-colors" id="admin-shell">
       {/* Sidebar Navigation */}
       <Sidebar
         activeTab={activeTab}
@@ -471,12 +498,12 @@ export default function App() {
       {/* Main Content Pane */}
       <div className="flex-1 flex flex-col h-screen overflow-hidden" id="main-content-pane">
         {/* Top Header Controls bar */}
-        <header className="bg-white border-b border-gray-100 px-4 md:px-8 py-4 flex items-center justify-between flex-shrink-0" id="header-bar">
+        <header className="bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 px-4 md:px-8 py-4 flex items-center justify-between flex-shrink-0 transition-colors" id="header-bar">
           <div className="flex items-center space-x-3" id="header-left">
             {/* Hamburger button for mobile drawer */}
             <button
               onClick={() => setIsSidebarOpen(true)}
-              className="p-2 -ml-2 rounded-xl text-gray-600 hover:bg-gray-100 md:hidden transition-colors"
+              className="p-2 -ml-2 rounded-xl text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 md:hidden transition-colors"
               id="sidebar-hamburger-btn"
               aria-label="Open navigation menu"
             >
@@ -484,16 +511,39 @@ export default function App() {
             </button>
 
             {/* Breadcrumbs matching Picture 8 description */}
-            <div className="flex items-center space-x-2 text-xs text-gray-400 font-medium" id="breadcrumbs">
-              <span className="hover:text-gray-600 cursor-pointer" onClick={() => { setActiveTab('dashboard'); setIsSidebarOpen(false); }}>Reward Farm</span>
+            <div className="flex items-center space-x-2 text-xs text-gray-400 dark:text-gray-400 font-medium" id="breadcrumbs">
+              <span className="hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer transition-colors" onClick={() => { setActiveTab('dashboard'); setIsSidebarOpen(false); }}>Reward Farm</span>
               <span>/</span>
-              <span className="text-gray-950 font-semibold capitalize">{activeTab.replace('payouts', 'payout requests')}</span>
+              <span className="text-gray-950 dark:text-gray-100 font-semibold capitalize">{activeTab.replace('payouts', 'payout requests')}</span>
             </div>
+          </div>
+
+          {/* Right Header Actions: Theme Toggle Button */}
+          <div className="flex items-center space-x-3" id="header-right">
+            <button
+              onClick={toggleTheme}
+              className="flex items-center space-x-2 px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 text-xs font-semibold transition-all shadow-sm cursor-pointer"
+              id="theme-toggle-btn"
+              aria-label="Toggle dark and light theme"
+              title={`Switch to ${isDarkMode ? 'Light' : 'Dark'} Mode`}
+            >
+              {isDarkMode ? (
+                <>
+                  <Sun className="h-4 w-4 text-amber-400 fill-amber-400/20" />
+                  <span className="hidden sm:inline font-medium text-amber-300">Light Mode</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="h-4 w-4 text-indigo-600" />
+                  <span className="hidden sm:inline font-medium text-gray-700">Dark Mode</span>
+                </>
+              )}
+            </button>
           </div>
         </header>
 
         {/* Dynamic inner View canvas */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8 bg-gray-50/50" id="view-workspace">
+        <main className="flex-1 overflow-y-auto p-4 md:p-8 bg-gray-50/50 dark:bg-gray-900/60 transition-colors" id="view-workspace">
           {renderActiveView()}
         </main>
       </div>
