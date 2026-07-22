@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global safety net - default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Common helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Role verification helper
+    function getAdminData() {
+      return get(/databases/$(database)/documents/admin_users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admin_users/$(request.auth.uid));
+    }
+
+    function isSuperAdmin() {
+      return isAdmin() && getAdminData().role == 'super_admin';
+    }
+
+    // Collection match rules
+    match /admin_users/{adminId} {
+      // Anyone signed in can read the admin list (needed to verify role on frontend)
+      allow read: if isSignedIn();
+      // Only super_admins can write or delete administrative users.
+      // Additionally, allow the main developer 'chessneythekenny@gmail.com' to register/bootstrap their admin record.
+      allow write: if isSuperAdmin() || (isSignedIn() && request.auth.token.email == 'chessneythekenny@gmail.com');
+    }
+
+    match /profiles/{profileId} {
+      allow read: if isOwner(profileId) || isAdmin();
+      allow write: if isOwner(profileId) || isAdmin();
+    }
+
+    match /campaigns/{campaignId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /farms/{farmId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /submissions/{subId} {
+      allow read: if isOwner(resource.data.user_id) || isAdmin();
+      allow create: if isSignedIn() && request.resource.data.user_id == request.auth.uid;
+      allow update: if isAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    match /youtube_videos/{videoId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /youtube_sync_state/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /wallet_addresses/{walletId} {
+      allow read: if isOwner(resource.data.user_id) || isAdmin();
+      allow write: if isSignedIn() && request.resource.data.user_id == request.auth.uid;
+    }
+
+    match /payout_requests/{payId} {
+      allow read: if isOwner(resource.data.user_id) || isAdmin();
+      allow create: if isSignedIn() && request.resource.data.user_id == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /ledger_entries/{ledId} {
+      allow read: if isOwner(resource.data.user_id) || isAdmin();
+      allow create: if isSuperAdmin();
+      allow update, delete: if false; // Immutable ledger
+    }
+
+    match /audit_log/{auditId} {
+      allow read: if isSuperAdmin();
+      allow create: if isAdmin();
+      allow update, delete: if false; // Immutable audit log
+    }
+
+    match /ai_conversations/{convId} {
+      allow read, write: if isOwner(resource.data.user_id) || isAdmin();
+    }
+
+    match /ai_messages/{msgId} {
+      allow read, write: if isSignedIn();
+    }
+  }
+}

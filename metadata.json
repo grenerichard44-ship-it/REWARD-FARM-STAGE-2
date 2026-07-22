@@ -1,0 +1,6 @@
+{
+  "name": "Reward Farm Admin Platform",
+  "description": "Admin platform for Reward Farm. Create cities, stock the farms, and control tasks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

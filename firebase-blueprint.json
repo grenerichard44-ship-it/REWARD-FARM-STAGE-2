@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Profile",
+      "description": "User profile with language and preference settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "display_name": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "suspended", "deleted"] },
+        "preferred_language": { "type": "string" },
+        "timezone": { "type": "string" },
+        "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "ai_guide_enabled": { "type": "boolean" },
+        "ai_guide_auto_enabled_via": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "email": { "type": "string", "format": "email" }
+      },
+      "required": ["id", "display_name", "status", "email", "created_at", "updated_at"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Administrator account with specific role-based permissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "super_admin"] },
+        "invited_by": { "type": "string" },
+        "disabled_at": { "type": "string" },
+        "last_login_at": { "type": "string" },
+        "created_at": { "type": "string" },
+        "email": { "type": "string" }
+      },
+      "required": ["id", "user_id", "role", "email", "created_at"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "A Campaign City defining districts, visually themed agricultural zones.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "published", "paused", "closed"] },
+        "created_by": { "type": "string" },
+        "starts_at": { "type": "string" },
+        "ends_at": { "type": "string" },
+        "visual_theme": { "type": "string" },
+        "accent_color": { "type": "string" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "attached_farm_ids": { "type": "array" }
+      },
+      "required": ["id", "title", "status", "created_by", "created_at", "updated_at"]
+    },
+    "Farm": {
+      "title": "Farm",
+      "description": "An individual farm within the farm catalog.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "gem_price": { "type": "number" },
+        "capacity_limit": { "type": "number" },
+        "supply_limit": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published", "paused", "closed"] },
+        "attached_campaign_ids": { "type": "array" },
+        "expected_activity_level": { "type": "string" },
+        "ownership_count": { "type": "number" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "title", "gem_price", "status", "attached_campaign_ids", "created_at", "updated_at"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "A campaign or farm task linked to a YouTube video validation rule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "campaign_id": { "type": "string" },
+        "farm_id": { "type": "string" },
+        "current_version": { "type": "number" },
+        "title": { "type": "string" },
+        "instructions": { "type": "string" },
+        "reward_cents": { "type": "number" },
+        "max_completions": { "type": "number" },
+        "completions_count": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published", "paused", "closed"] },
+        "proof_types": { "type": "array" },
+        "repeat_type": { "type": "string" },
+        "cooldown_seconds": { "type": "number" },
+        "max_completions_per_user": { "type": "number" },
+        "expires_at": { "type": "string" },
+        "locked": { "type": "boolean" },
+        "verification_method": { "type": "string" },
+        "verification_config": { "type": "object" },
+        "verification_timeout_seconds": { "type": "number" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      },
+      "required": ["id", "campaign_id", "farm_id", "title", "reward_cents", "status", "created_at", "updated_at"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "A user's task completion submission.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "task_id": { "type": "string" },
+        "task_version_id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "expired"] },
+        "verification_path": { "type": "string" },
+        "verification_deadline": { "type": "string" },
+        "match_token": { "type": "string" },
+        "verified_by": { "type": "string" },
+        "period_key": { "type": "string" },
+        "reviewed_by": { "type": "string" },
+        "reviewed_at": { "type": "string" },
+        "rejection_reason": { "type": "string" },
+        "created_at": { "type": "string" },
+        "user_email": { "type": "string" },
+        "user_name": { "type": "string" },
+        "task_title": { "type": "string" },
+        "task_reward_cents": { "type": "number" }
+      },
+      "required": ["id", "task_id", "user_id", "status", "created_at"]
+    },
+    "YouTubeVideo": {
+      "title": "YouTubeVideo",
+      "description": "An imported public upload item from BreadOfLifeQuotes YouTube channel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "video_id": { "type": "string" },
+        "canonical_url": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "published_at": { "type": "string" },
+        "duration_seconds": { "type": "number" },
+        "video_type": { "type": "string", "enum": ["video", "short", "live", "replay"] },
+        "status": { "type": "string", "enum": ["available", "unavailable"] },
+        "channel_id": { "type": "string" },
+        "channel_title": { "type": "string" },
+        "thumbnails": { "type": "object" },
+        "view_count": { "type": "number" },
+        "like_count": { "type": "number" },
+        "comment_count": { "type": "number" },
+        "last_sync_at": { "type": "string" },
+        "is_hidden": { "type": "boolean" },
+        "attached_farm_ids": { "type": "array" },
+        "attached_campaign_ids": { "type": "array" },
+        "custom_title": { "type": "string" },
+        "custom_reward_cents": { "type": "number" },
+        "custom_instructions": { "type": "string" }
+      },
+      "required": ["id", "video_id", "canonical_url", "title", "video_type", "status", "last_sync_at"]
+    },
+    "YouTubeSyncState": {
+      "title": "YouTubeSyncState",
+      "description": "Tracks details and statistics of the last YouTube synchronization run.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "last_sync_at": { "type": "string" },
+        "status": { "type": "string", "enum": ["success", "failed"] },
+        "imported_count": { "type": "number" },
+        "updated_count": { "type": "number" },
+        "skipped_count": { "type": "number" },
+        "failed_count": { "type": "number" },
+        "error_message": { "type": "string" }
+      },
+      "required": ["id", "last_sync_at", "status"]
+    }
+  },
+  "firestore": {
+    "profiles": { "schema": "Profile", "description": "Collection of user profiles." },
+    "admin_users": { "schema": "AdminUser", "description": "Allowed administrators list." },
+    "campaigns": { "schema": "Campaign", "description": "Campaign Cities." },
+    "farms": { "schema": "Farm", "description": "Farms catalog." },
+    "tasks": { "schema": "Task", "description": "Tasks created for farm interactions." },
+    "submissions": { "schema": "Submission", "description": "User task submissions." },
+    "youtube_videos": { "schema": "YouTubeVideo", "description": "YouTube videos library." },
+    "youtube_sync_state": { "schema": "YouTubeSyncState", "description": "YouTube channel sync state metadata." }
+  }
+}
