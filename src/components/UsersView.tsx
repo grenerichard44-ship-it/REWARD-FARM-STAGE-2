@@ -3,6 +3,7 @@ import { db } from '../firebase';
 import { collection, doc, addDoc, updateDoc } from 'firebase/firestore';
 import { Profile, LedgerEntry } from '../types';
 import { Users, Search, ShieldAlert, Plus, Coins, Play, Trash, UserX, UserCheck, X } from 'lucide-react';
+import { formatGemAmount } from '../utils/formatters';
 
 interface UsersViewProps {
   profiles: Profile[];
@@ -175,11 +176,10 @@ export default function UsersView({
                   </div>
 
                   <div className="text-right" id="user-tally">
-                    <span className="text-[10px] text-gray-400 font-mono tracking-wider uppercase block">Audited Points</span>
-                    <span className="text-sm font-extrabold text-emerald-800 font-mono">
-                      ${(currentBalance / 100).toFixed(2)} USD
+                    <span className="text-[10px] text-gray-400 font-mono tracking-wider uppercase block">Audited Balance</span>
+                    <span className="text-sm font-extrabold text-emerald-800 font-mono block">
+                      {formatGemAmount(currentBalance)}
                     </span>
-                    <div className="text-[9px] text-gray-400">{(currentBalance / 100).toFixed(2)} GEM COIN</div>
                   </div>
                 </div>
               );
@@ -255,7 +255,7 @@ export default function UsersView({
                             <span className={`font-mono font-bold text-[11px] ${
                               entry.amount_cents >= 0 ? 'text-emerald-800' : 'text-rose-700'
                             }`} id="entry-right">
-                              {entry.amount_cents >= 0 ? '+' : ''}{(entry.amount_cents / 100).toFixed(2)} GEM
+                              {entry.amount_cents >= 0 ? '+' : ''}{formatGemAmount(entry.amount_cents)}
                             </span>
                           </div>
                         ))

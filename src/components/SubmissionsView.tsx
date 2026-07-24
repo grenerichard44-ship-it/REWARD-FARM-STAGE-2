@@ -3,6 +3,7 @@ import { db } from '../firebase';
 import { collection, doc, addDoc, updateDoc } from 'firebase/firestore';
 import { Submission, Task, Profile } from '../types';
 import { ClipboardCheck, CheckCircle2, XCircle, Search, Clock, ExternalLink, ShieldCheck, X } from 'lucide-react';
+import { formatGemAmount } from '../utils/formatters';
 
 interface SubmissionsViewProps {
   submissions: Submission[];
@@ -198,7 +199,7 @@ export default function SubmissionsView({
                         <span>Submitted: {new Date(sub.created_at).toLocaleString()}</span>
                       </span>
                       <span className="font-mono uppercase font-semibold">
-                        PATH: {sub.verification_path} • {sub.task_reward_cents ? (sub.task_reward_cents / 100).toFixed(2) : '0.00'} GEM
+                        PATH: {sub.verification_path} • {formatGemAmount(sub.task_reward_cents || 500)}
                       </span>
                     </div>
                   </div>

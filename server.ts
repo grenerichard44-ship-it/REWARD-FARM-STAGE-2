@@ -1,6 +1,17 @@
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI } from '@google/genai';
+
+// Initialize Gemini Client safely
+let aiClient: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI {
+  if (!aiClient) {
+    const apiKey = process.env.GEMINI_API_KEY || '';
+    aiClient = new GoogleGenAI(apiKey ? { apiKey } : {});
+  }
+  return aiClient;
+}
 
 // Utility to parse YouTube video ID from various URL formats or raw ID
 function parseYouTubeVideoId(input: string): string | null {
@@ -71,7 +82,7 @@ async function resolveChannelId(input: string): Promise<{ channelId: string; cha
   return { channelId: 'UCqU417JnJBSYK4kn3UQ8HfA', channelName: trimmed || 'YouTube Channel' };
 }
 
-async function fetchChannelAllVideos(channelId: string, fallbackChannelName?: string, timestamp = new Date().toISOString()) {
+async function fetchChannelAllVideos(channelId: string, defaultChannelName?: string, timestamp = new Date().toISOString()) {
   const videoMap = new Map<string, any>();
 
   // 1. Fetch channel RSS feed
@@ -85,7 +96,7 @@ async function fetchChannelAllVideos(channelId: string, fallbackChannelName?: st
         const videoId = (entry.match(/<yt:videoId>(.*?)<\/yt:videoId>/) || [])[1];
         const title = (entry.match(/<title>(.*?)<\/title>/) || [])[1] || `Video ${videoId}`;
         const published = (entry.match(/<published>(.*?)<\/published>/) || [])[1] || timestamp;
-        const authorName = (entry.match(/<author>\s*<name>(.*?)<\/name>/) || [])[1] || fallbackChannelName || 'YouTube Channel';
+        const authorName = (entry.match(/<author>\s*<name>(.*?)<\/name>/) || [])[1] || defaultChannelName || 'YouTube Channel';
 
         if (videoId) {
           videoMap.set(videoId, {
@@ -131,7 +142,7 @@ async function fetchChannelAllVideos(channelId: string, fallbackChannelName?: st
           const videoId = (entry.match(/<yt:videoId>(.*?)<\/yt:videoId>/) || [])[1];
           const title = (entry.match(/<title>(.*?)<\/title>/) || [])[1] || `Video ${videoId}`;
           const published = (entry.match(/<published>(.*?)<\/published>/) || [])[1] || timestamp;
-          const authorName = (entry.match(/<author>\s*<name>(.*?)<\/name>/) || [])[1] || fallbackChannelName || 'YouTube Channel';
+          const authorName = (entry.match(/<author>\s*<name>(.*?)<\/name>/) || [])[1] || defaultChannelName || 'YouTube Channel';
 
           if (videoId && !videoMap.has(videoId)) {
             videoMap.set(videoId, {
@@ -202,7 +213,7 @@ async function fetchChannelAllVideos(channelId: string, fallbackChannelName?: st
           if (!videoMap.has(vidId)) {
             const isShort = pageUrl.includes('/shorts');
             const details = await fetchOEmbedDetails(vidId);
-            const author = (details.authorName && details.authorName !== 'YouTube Channel') ? details.authorName : (fallbackChannelName || 'YouTube Channel');
+            const author = (details.authorName && details.authorName !== 'YouTube Channel') ? details.authorName : (defaultChannelName || 'YouTube Channel');
             videoMap.set(vidId, {
               id: vidId,
               video_id: vidId,
@@ -340,6 +351,198 @@ async function startServer() {
     } catch (err: any) {
       console.error('Error importing single video:', err);
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 1.5 Task Completion Tracking & Dynamic Verification API Endpoints
+  // ---------------------------------------------------------------------------
+
+  // POST Task Completion Verification Engine
+  app.post('/api/v1/tasks/verify-and-complete', async (req, res) => {
+    try {
+      const { taskId, userId, taskTitle, rewardCents = 0, activities = [], proofNotes = '', userAgent = '' } = req.body;
+
+      if (!taskId || !userId) {
+        return res.status(400).json({ error: 'taskId and userId are required parameters.' });
+      }
+
+      const timestamp = new Date().toISOString();
+      const failureReasons: string[] = [];
+      const verifiedActivities: any[] = [];
+
+      // Dynamic activity verification loop
+      for (let i = 0; i < activities.length; i++) {
+        const act = activities[i];
+        const actType = act.type || 'watch_video';
+        let isActVerified = false;
+        let actNote = '';
+
+        if (actType === 'watch_video') {
+          const requiredSec = Number(act.min_watch_seconds || 30);
+          const actualSec = Number(act.watch_seconds || act.duration_watched || 0);
+          if (actualSec >= requiredSec) {
+            isActVerified = true;
+            actNote = `Watched ${actualSec}s / required ${requiredSec}s`;
+          } else {
+            failureReasons.push(`Activity "${act.title || 'Watch Video'}": Insufficient watch time (${actualSec}s / ${requiredSec}s required)`);
+          }
+        } else if (actType === 'like_video') {
+          if (act.liked === true || act.completed === true) {
+            isActVerified = true;
+            actNote = 'Video like confirmed';
+          } else {
+            failureReasons.push(`Activity "${act.title || 'Like Video'}": Video like not confirmed`);
+          }
+        } else if (actType === 'comment_video') {
+          if ((act.commented === true || act.comment_text?.trim()) && act.completed !== false) {
+            isActVerified = true;
+            actNote = `Comment verified: "${(act.comment_text || 'Comment posted').substring(0, 30)}..."`;
+          } else {
+            failureReasons.push(`Activity "${act.title || 'Leave Comment'}": Comment submission missing`);
+          }
+        } else if (actType === 'submit_proof') {
+          const proofVal = (act.proof_text || act.proof_url || proofNotes || '').trim();
+          if (proofVal.length > 0) {
+            isActVerified = true;
+            actNote = `Proof submitted (${proofVal.length} chars)`;
+          } else {
+            failureReasons.push(`Activity "${act.title || 'Submit Proof'}": Proof text or upload is required`);
+          }
+        } else if (actType === 'visit_link') {
+          if (act.visited === true || act.completed === true) {
+            isActVerified = true;
+            actNote = 'External link visited';
+          } else {
+            failureReasons.push(`Activity "${act.title || 'Visit Link'}": Link visit not completed`);
+          }
+        } else {
+          // Custom activity
+          isActVerified = true;
+          actNote = 'Custom task step completed';
+        }
+
+        verifiedActivities.push({
+          activity_id: act.id || `act_${i}`,
+          type: actType,
+          title: act.title || `Step ${i + 1}`,
+          verified: isActVerified,
+          note: actNote
+        });
+      }
+
+      const isFullyVerified = failureReasons.length === 0;
+      const verificationToken = `vtok_${Math.random().toString(36).substring(2, 12)}_${Date.now()}`;
+
+      const completionRecord = {
+        completion_id: `cmp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+        task_id: taskId,
+        task_title: taskTitle || 'Interactive Task',
+        user_id: userId,
+        status: isFullyVerified ? 'verified' : 'rejected',
+        reward_cents_awarded: isFullyVerified ? Number(rewardCents) : 0,
+        verification_token: verificationToken,
+        failure_reasons: failureReasons,
+        verified_activities: verifiedActivities,
+        proof_notes: proofNotes,
+        user_agent: userAgent || 'RewardFarm/AdminApp',
+        completed_at: timestamp
+      };
+
+      res.json({
+        success: isFullyVerified,
+        verified: isFullyVerified,
+        reward_cents_awarded: completionRecord.reward_cents_awarded,
+        completion: completionRecord,
+        failure_reasons: failureReasons,
+        message: isFullyVerified
+          ? `Task verified successfully! Awarded ${(completionRecord.reward_cents_awarded / 100).toFixed(2)} GEM.`
+          : `Task verification failed: ${failureReasons.join('; ')}`
+      });
+    } catch (err: any) {
+      console.error('Task verification error:', err);
+      res.status(500).json({ error: err.message || 'Task completion verification failed' });
+    }
+  });
+
+  // GET Task Completion Audit Endpoint
+  app.get('/api/v1/tasks/completion-status', (req, res) => {
+    const { taskId, userId } = req.query;
+    res.json({
+      taskId,
+      userId,
+      status: 'active',
+      tracker_active: true,
+      backend_verifier: 'v1_rule_engine'
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Gemini AI Endpoints
+  // ---------------------------------------------------------------------------
+
+  // POST Multi-Turn Chat Interface using Gemini
+  app.post('/api/v1/ai/chat', async (req, res) => {
+    const { messages, systemInstruction, model } = req.body;
+    if (!messages || !Array.isArray(messages)) {
+      return res.status(400).json({ error: 'messages array is required' });
+    }
+
+    try {
+      const ai = getGeminiClient();
+      // Select model: default to gemini-3.1-flash-lite for low latency or gemini-3.6-flash
+      const selectedModel = model || 'gemini-3.1-flash-lite';
+
+      const contents = messages.map((m: { role: string; content: string }) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }]
+      }));
+
+      const response = await ai.models.generateContent({
+        model: selectedModel,
+        contents,
+        config: {
+          systemInstruction: systemInstruction || 'You are the official Reward Farm AI Support & Operations Assistant. You help admins and participants manage campaigns, verify video task completions, compute rewards, and navigate the platform efficiently.',
+        }
+      });
+
+      const replyText = response.text || 'I could not process that request.';
+      res.json({ success: true, reply: replyText, model: selectedModel });
+    } catch (err: any) {
+      console.error('Gemini Chat API error:', err);
+      res.status(500).json({ error: err.message || 'Gemini API call failed' });
+    }
+  });
+
+  // POST Content Intelligence & Analysis using Gemini
+  app.post('/api/v1/ai/analyze-content', async (req, res) => {
+    const { title, description, url } = req.body;
+    if (!title && !url) {
+      return res.status(400).json({ error: 'title or url is required for analysis' });
+    }
+
+    try {
+      const ai = getGeminiClient();
+      const prompt = `Analyze this YouTube video/campaign for the Reward Farm platform:
+Title: ${title || 'N/A'}
+URL: ${url || 'N/A'}
+Description: ${description || 'N/A'}
+
+Provide a structured recommendation with:
+1. Recommended Reward Tokens (e.g. 50 to 500 points) based on estimated engagement length
+2. Recommended Minimum Watch Seconds
+3. Concise engaging task prompt for farm workers
+4. Key tags and categories for campaign classification`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.6-flash',
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      });
+
+      res.json({ success: true, analysis: response.text });
+    } catch (err: any) {
+      console.error('Gemini Content Analysis error:', err);
+      res.status(500).json({ error: err.message || 'Gemini analysis failed' });
     }
   });
 

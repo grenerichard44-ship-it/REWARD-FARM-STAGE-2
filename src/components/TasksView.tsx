@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
 import { db } from '../firebase';
 import { collection, doc, addDoc, updateDoc, deleteDoc } from 'firebase/firestore';
-import { Task, Farm, Campaign, TaskVersion } from '../types';
-import { Video, Plus, Sprout, Edit2, Trash2, X, Play, Shield, Eye, HelpCircle, AlertCircle, Info } from 'lucide-react';
+import { Task, Farm, Campaign, TaskActivity } from '../types';
+import TaskEditModal from './TaskEditModal';
+import { formatGemAmount } from '../utils/formatters';
+import {
+  Video, Plus, Sprout, MapPin, Edit2, Trash2, CheckCircle, PauseCircle,
+  Play, Search, Filter, Layers, Copy, Youtube, FileText, CheckSquare,
+  X, ExternalLink, RefreshCw, Award, ArrowLeft, Eye, AlertTriangle, ShieldCheck
+} from 'lucide-react';
 
 interface TasksViewProps {
   tasks: Task[];
@@ -21,216 +27,80 @@ export default function TasksView({
   adminId,
   adminEmail
 }: TasksViewProps) {
-  const [showModal, setShowModal] = useState(false);
-  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [showTaskModal, setShowTaskModal] = useState(false);
+  const [taskToEdit, setTaskToEdit] = useState<Task | null>(null);
+  const [activeTaskDetail, setActiveTaskDetail] = useState<Task | null>(null);
+  const [detailTab, setDetailTab] = useState<'overview' | 'steps' | 'placement' | 'results' | 'reviews' | 'activity' | 'settings'>('overview');
 
-  // Form states
-  const [title, setTitle] = useState('');
-  const [instructions, setInstructions] = useState('');
-  const [rewardCents, setRewardCents] = useState(500); // e.g. 5.00 GEM
-  const [maxCompletions, setMaxCompletions] = useState<number | ''>('');
-  const [repeatType, setRepeatType] = useState<'once' | 'daily' | 'cooldown'>('once');
-  const [cooldownSeconds, setCooldownSeconds] = useState<number | ''>('');
-  const [maxCompletionsPerUser, setMaxCompletionsPerUser] = useState<number | ''>('');
-  const [expiresAt, setExpiresAt] = useState('');
-  const [farmId, setFarmId] = useState('');
-  const [verificationMethod, setVerificationMethod] = useState<'webhook' | 'sdk_event' | 'pixel' | 'manual'>('webhook');
-  const [verificationTimeoutSeconds, setVerificationTimeoutSeconds] = useState<number | ''>(3600);
-
-  // Video Config
-  const [youtubeUrl, setYoutubeUrl] = useState('');
-  const [videoId, setVideoId] = useState('');
-  const [minWatchSeconds, setMinWatchSeconds] = useState(30);
-  const [seekToleranceSeconds, setSeekToleranceSeconds] = useState(3);
-  const [focusRuleEnabled, setFocusRuleEnabled] = useState(true);
-  const [replayRuleEnabled, setReplayRuleEnabled] = useState(false);
+  // Filters
+  const [search, setSearch] = useState('');
+  const [campaignFilter, setCampaignFilter] = useState('all');
+  const [farmFilter, setFarmFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
 
   const openAddModal = () => {
-    setTitle('');
-    setInstructions('');
-    setRewardCents(500);
-    setMaxCompletions('');
-    setRepeatType('once');
-    setCooldownSeconds('');
-    setMaxCompletionsPerUser('');
-    setExpiresAt('');
-    setFarmId(farms[0]?.id || '');
-    setVerificationMethod('webhook');
-    setVerificationTimeoutSeconds(3600);
-    setYoutubeUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-    setVideoId('dQw4w9WgXcQ');
-    setMinWatchSeconds(30);
-    setSeekToleranceSeconds(3);
-    setFocusRuleEnabled(true);
-    setReplayRuleEnabled(false);
-    setEditingTask(null);
-    setShowModal(true);
+    setTaskToEdit(null);
+    setShowTaskModal(true);
   };
 
   const openEditModal = (task: Task) => {
-    setEditingTask(task);
-    setTitle(task.title);
-    setInstructions(task.instructions);
-    setRewardCents(task.reward_cents);
-    setMaxCompletions(task.max_completions || '');
-    setRepeatType(task.repeat_type);
-    setCooldownSeconds(task.cooldown_seconds || '');
-    setMaxCompletionsPerUser(task.max_completions_per_user || '');
-    setExpiresAt(task.expires_at ? task.expires_at.split('T')[0] : '');
-    setFarmId(task.farm_id);
-    setVerificationMethod(task.verification_method);
-    setVerificationTimeoutSeconds(task.verification_timeout_seconds || '');
-
-    // Video Config
-    const vc = task.verification_config || {};
-    setYoutubeUrl(vc.youtube_url || '');
-    setVideoId(vc.video_id || '');
-    setMinWatchSeconds(vc.min_watch_seconds || 30);
-    setSeekToleranceSeconds(vc.seek_tolerance_seconds || 3);
-    setFocusRuleEnabled(vc.focus_rule_enabled ?? true);
-    setReplayRuleEnabled(vc.replay_rule_enabled ?? false);
-
-    setShowModal(true);
+    setTaskToEdit(task);
+    setShowTaskModal(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || !farmId) return;
-
-    // Find the campaign id of the associated farm placement
-    const selectedFarm = farms.find((f) => f.id === farmId);
-    const campaignId = selectedFarm?.attached_campaign_ids?.[0] || 'global';
-
+  const handleToggleStatus = async (task: Task, newStatus: Task['status']) => {
     try {
-      const config = {
-        youtube_url: youtubeUrl,
-        video_id: videoId || youtubeUrl.split('v=')[1]?.split('&')[0] || 'dQw4w9WgXcQ',
-        min_watch_seconds: Number(minWatchSeconds),
-        seek_tolerance_seconds: Number(seekToleranceSeconds),
-        focus_rule_enabled: focusRuleEnabled,
-        replay_rule_enabled: replayRuleEnabled,
-        shared_secret: editingTask?.verification_config?.shared_secret || `sec_tok_${Math.floor(Math.random() * 899999 + 100000)}`
-      };
-
-      const data = {
-        campaign_id: campaignId,
-        farm_id: farmId,
-        title,
-        instructions,
-        reward_cents: Number(rewardCents),
-        max_completions: maxCompletions ? Number(maxCompletions) : null,
-        repeat_type: repeatType,
-        cooldown_seconds: repeatType === 'cooldown' ? Number(cooldownSeconds) : null,
-        max_completions_per_user: maxCompletionsPerUser ? Number(maxCompletionsPerUser) : null,
-        expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
-        verification_method: verificationMethod,
-        verification_config: config,
-        verification_timeout_seconds: verificationMethod !== 'manual' ? Number(verificationTimeoutSeconds) : null,
+      await updateDoc(doc(db, 'tasks', task.id), {
+        status: newStatus,
         updated_at: new Date().toISOString()
-      };
-
-      if (editingTask) {
-        const ref = doc(db, 'tasks', editingTask.id);
-
-        if (editingTask.locked) {
-          // If locked, we increment current_version, and snapshot the previous one in task_versions
-          const newVersionNum = (editingTask.current_version || 1) + 1;
-
-          // Write snapshot to task_versions
-          const snapshotRef = collection(db, 'task_versions');
-          const campaignObj = campaigns.find(c => c.id === editingTask.campaign_id);
-          const snapPayload = {
-            task_id: editingTask.id,
-            version_number: editingTask.current_version || 1,
-            title: editingTask.title,
-            instructions: editingTask.instructions,
-            reward_cents: editingTask.reward_cents,
-            proof_types: editingTask.proof_types || ['none'],
-            repeat_type: editingTask.repeat_type,
-            cooldown_seconds: editingTask.cooldown_seconds,
-            verification_method: editingTask.verification_method,
-            verification_config: editingTask.verification_config,
-            verification_timeout_seconds: editingTask.verification_timeout_seconds,
-            campaign_id: editingTask.campaign_id,
-            campaign_title: campaignObj?.title || 'Unknown Campaign',
-            created_at: new Date().toISOString()
-          };
-          await addDoc(snapshotRef, snapPayload);
-
-          // Update live task with incremental version
-          await updateDoc(ref, {
-            ...data,
-            current_version: newVersionNum,
-            locked: true
-          });
-
-          // Audit log
-          await addDoc(collection(db, 'audit_log'), {
-            actor_id: adminId,
-            actor_email: adminEmail,
-            action: 'task.version_bump',
-            target_table: 'tasks',
-            target_id: editingTask.id,
-            before_state: snapPayload,
-            after_state: { version: newVersionNum, ...data },
-            created_at: new Date().toISOString()
-          });
-
-        } else {
-          // Task not locked, overwrite directly
-          await updateDoc(ref, data);
-
-          // Audit log
-          await addDoc(collection(db, 'audit_log'), {
-            actor_id: adminId,
-            actor_email: adminEmail,
-            action: 'task.edit',
-            target_table: 'tasks',
-            target_id: editingTask.id,
-            before_state: editingTask,
-            after_state: data,
-            created_at: new Date().toISOString()
-          });
-        }
-      } else {
-        // Create new
-        const newTask = {
-          ...data,
-          current_version: 1,
-          completions_count: 0,
-          status: 'published' as const,
-          proof_types: ['none'],
-          locked: false,
-          created_at: new Date().toISOString()
-        };
-        const ref = await addDoc(collection(db, 'tasks'), newTask);
-
-        // Audit log
-        await addDoc(collection(db, 'audit_log'), {
-          actor_id: adminId,
-          actor_email: adminEmail,
-          action: 'task.create',
-          target_table: 'tasks',
-          target_id: ref.id,
-          before_state: null,
-          after_state: newTask,
-          created_at: new Date().toISOString()
-        });
-      }
-
-      setShowModal(false);
+      });
+      await addDoc(collection(db, 'audit_log'), {
+        actor_id: adminId,
+        actor_email: adminEmail,
+        action: `task.status_${newStatus}`,
+        target_table: 'tasks',
+        target_id: task.id,
+        before_state: { status: task.status },
+        after_state: { status: newStatus },
+        created_at: new Date().toISOString()
+      });
       onRefresh();
     } catch (err) {
-      console.error('Error saving task:', err);
+      console.error('Error updating task status:', err);
+    }
+  };
+
+  const handleDuplicate = async (task: Task) => {
+    try {
+      const dup = {
+        ...task,
+        title: `${task.title} (Copy)`,
+        status: 'draft' as const,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      delete (dup as any).id;
+      const ref = await addDoc(collection(db, 'tasks'), dup);
+      await addDoc(collection(db, 'audit_log'), {
+        actor_id: adminId,
+        actor_email: adminEmail,
+        action: 'task.duplicate',
+        target_table: 'tasks',
+        target_id: ref.id,
+        before_state: null,
+        after_state: dup,
+        created_at: new Date().toISOString()
+      });
+      onRefresh();
+    } catch (err) {
+      console.error('Error duplicating task:', err);
     }
   };
 
   const handleDelete = async (task: Task) => {
-    if (!window.confirm(`Are you sure you want to retire task "${task.title}"? This preserves downstream submission records.`)) return;
+    if (!window.confirm(`Are you sure you want to delete task "${task.title}"?`)) return;
     try {
       await deleteDoc(doc(db, 'tasks', task.id));
-
-      // Audit log
       await addDoc(collection(db, 'audit_log'), {
         actor_id: adminId,
         actor_email: adminEmail,
@@ -238,174 +108,403 @@ export default function TasksView({
         target_table: 'tasks',
         target_id: task.id,
         before_state: task,
-        after_state: null,
         created_at: new Date().toISOString()
       });
-
       onRefresh();
     } catch (err) {
       console.error('Error deleting task:', err);
     }
   };
 
+  const filteredTasks = tasks.filter((t) => {
+    const matchesSearch =
+      t.title.toLowerCase().includes(search.toLowerCase()) ||
+      t.instructions.toLowerCase().includes(search.toLowerCase());
+    const matchesCampaign = campaignFilter === 'all' || t.campaign_id === campaignFilter;
+    const matchesFarm = farmFilter === 'all' || t.farm_id === farmFilter;
+    const matchesStatus = statusFilter === 'all' || t.status === statusFilter;
+    return matchesSearch && matchesCampaign && matchesFarm && matchesStatus;
+  });
+
+  // Render Full Task Detail View if selected
+  if (activeTaskDetail) {
+    const farm = farms.find((f) => f.id === activeTaskDetail.farm_id);
+    const campaign = campaigns.find((c) => c.id === activeTaskDetail.campaign_id);
+    const hasVideo = Boolean(activeTaskDetail.verification_config?.video_id || activeTaskDetail.activities?.some((a) => a.video_id));
+
+    return (
+      <div className="space-y-6 font-sans">
+        {/* Breadcrumb & Top Bar */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-2 text-xs text-gray-500 dark:text-gray-400">
+            <button
+              onClick={() => setActiveTaskDetail(null)}
+              className="hover:text-emerald-600 dark:hover:text-emerald-400 flex items-center space-x-1 font-medium transition-colors"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Tasks</span>
+            </button>
+            <span>/</span>
+            <span className="text-gray-900 dark:text-gray-100 font-bold">{activeTaskDetail.title}</span>
+          </div>
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => openEditModal(activeTaskDetail)}
+              className="px-3 py-1.5 bg-emerald-800 text-white rounded-lg hover:bg-emerald-900 text-xs font-semibold flex items-center space-x-1 transition-colors"
+            >
+              <Edit2 className="h-3.5 w-3.5" />
+              <span>Edit Task</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Task Header Card */}
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-6 shadow-xs space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center space-x-3">
+                <h1 className="text-2xl font-black text-gray-900 dark:text-gray-100">{activeTaskDetail.title}</h1>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
+                  activeTaskDetail.status === 'published' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' :
+                  activeTaskDetail.status === 'paused' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' :
+                  'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300'
+                }`}>
+                  {activeTaskDetail.status}
+                </span>
+              </div>
+              <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{activeTaskDetail.instructions || 'No instructions specified.'}</p>
+            </div>
+
+            <div className="flex items-center gap-6 bg-gray-50 dark:bg-gray-900/80 p-4 rounded-xl border border-gray-100 dark:border-gray-800">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider font-bold text-gray-400 block">Reward</span>
+                <p className="text-lg font-black text-emerald-600 dark:text-emerald-400">{formatGemAmount(activeTaskDetail.reward_cents)}</p>
+              </div>
+              <div className="w-px h-8 bg-gray-200 dark:bg-gray-700" />
+              <div>
+                <span className="text-[10px] uppercase tracking-wider font-bold text-gray-400 block">Media Health</span>
+                <p className="text-sm font-bold text-gray-900 dark:text-gray-100">
+                  {hasVideo ? 'Ready' : 'Video Required'}
+                </p>
+              </div>
+              <div className="w-px h-8 bg-gray-200 dark:bg-gray-700" />
+              <div>
+                <span className="text-[10px] uppercase tracking-wider font-bold text-gray-400 block">Completions</span>
+                <p className="text-lg font-black text-gray-900 dark:text-gray-100">{activeTaskDetail.completions_count || 0}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Task Detail Tabs */}
+          <div className="flex items-center space-x-1 border-b border-gray-200 dark:border-gray-700 pt-2 overflow-x-auto">
+            {(['overview', 'steps', 'placement', 'results', 'reviews', 'activity', 'settings'] as const).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setDetailTab(tab)}
+                className={`px-3.5 py-2 text-xs font-bold border-b-2 capitalize transition-colors shrink-0 ${
+                  detailTab === tab
+                    ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                    : 'border-transparent text-gray-500 hover:text-gray-800 dark:text-gray-400'
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Tab Content Panes */}
+        {detailTab === 'overview' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 space-y-3">
+              <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100">Task Overview</h3>
+              <div className="text-xs space-y-2 text-gray-600 dark:text-gray-300">
+                <div className="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700">
+                  <span>Attached Farm</span>
+                  <span className="font-bold text-amber-600">{farm?.title || 'Global'}</span>
+                </div>
+                <div className="flex justify-between py-1 border-b border-gray-100 dark:border-gray-700">
+                  <span>Campaign City</span>
+                  <span className="font-bold text-emerald-600">{campaign?.title || 'Global'}</span>
+                </div>
+                <div className="flex justify-between py-1">
+                  <span>Repeat Limit</span>
+                  <span className="font-semibold uppercase">{activeTaskDetail.repeat_type || 'Once'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 space-y-3">
+              <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100">Media & YouTube Health</h3>
+              <div className="p-3 bg-gray-50 dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-700 text-xs space-y-1">
+                <span className="font-bold text-gray-900 dark:text-gray-100 block">Video Status</span>
+                <span className="text-emerald-600 font-semibold">
+                  {hasVideo ? 'Connected & Verified' : 'No video attached'}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {detailTab === 'steps' && (
+          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 space-y-3">
+            <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100">Task Activities & Requirements</h3>
+            {activeTaskDetail.activities && activeTaskDetail.activities.length > 0 ? (
+              <div className="space-y-2">
+                {activeTaskDetail.activities.map((act, i) => (
+                  <div key={act.id || i} className="p-3 border border-gray-200 dark:border-gray-700 rounded-xl text-xs flex justify-between items-center">
+                    <div>
+                      <span className="font-bold text-gray-900 dark:text-gray-100 block">{act.title || act.type}</span>
+                      <span className="text-gray-500 text-[11px]">{act.description || 'Action required'}</span>
+                    </div>
+                    <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 rounded font-mono font-bold uppercase text-[10px]">
+                      {act.type}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-gray-400">Single step task requirement.</p>
+            )}
+          </div>
+        )}
+
+        {detailTab === 'placement' && (
+          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 space-y-2">
+            <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100">Placement Info</h3>
+            <p className="text-xs text-gray-600 dark:text-gray-300">City: {campaign?.title || 'Global'}</p>
+            <p className="text-xs text-gray-600 dark:text-gray-300">Farm: {farm?.title || 'Global'}</p>
+          </div>
+        )}
+
+        {detailTab === 'results' && (
+          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5">
+            <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100 mb-2">Completions & Rewards Distributed</h3>
+            <p className="text-xs text-gray-500">Total completions: {activeTaskDetail.completions_count || 0}</p>
+          </div>
+        )}
+
+        {detailTab === 'reviews' && (
+          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5">
+            <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100 mb-2">Submissions</h3>
+            <p className="text-xs text-gray-500">View user completion records in the Submissions view.</p>
+          </div>
+        )}
+
+        {detailTab === 'activity' && (
+          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5">
+            <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100 mb-2">Audit History</h3>
+            <p className="text-xs text-gray-500">Audit logs for edit and status changes appear in the system Audit Log.</p>
+          </div>
+        )}
+
+        {detailTab === 'settings' && (
+          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 space-y-3">
+            <h3 className="font-bold text-sm text-gray-900 dark:text-gray-100">Task Actions</h3>
+            <button
+              onClick={() => handleDelete(activeTaskDetail)}
+              className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs font-bold hover:bg-rose-700"
+            >
+              Delete Task
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-8 p-1 font-sans" id="tasks-view-container">
-      {/* Top Banner & Title */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4" id="tasks-header-section">
+    <div className="space-y-6 font-sans">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-gray-900 tracking-tight flex items-center space-x-2">
-            <Video className="text-indigo-600 h-6 w-6" />
-            <span>Global Tasks Library</span>
+          <h1 className="text-2xl font-black text-gray-900 dark:text-gray-100 tracking-tight flex items-center space-x-2">
+            <CheckSquare className="text-indigo-600 h-6 w-6" />
+            <span>Tasks Registry</span>
           </h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Author completion milestones once. Assign directly to active Farms to deliver rewards instantly on watching.
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+            Author and publish task milestones containing real YouTube videos, community actions, and GEM rewards.
           </p>
         </div>
         <button
           onClick={openAddModal}
-          disabled={farms.length === 0}
-          className="inline-flex items-center space-x-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white font-semibold text-sm rounded-xl shadow-sm transition self-start sm:self-auto"
-          id="create-task-btn"
+          className="inline-flex items-center space-x-2 px-4 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs rounded-xl shadow-xs transition self-start sm:self-auto cursor-pointer"
         >
           <Plus className="h-4 w-4" />
-          <span>Author Global Task</span>
+          <span>Author New Task</span>
         </button>
       </div>
 
-      {/* Picture 5 Three-Columns Info Box */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5" id="task-architecture-grid">
-        {/* Step 1 */}
-        <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-sm" id="arch-step-1">
-          <div className="bg-indigo-100/50 px-5 py-3 border-b border-indigo-100/40 text-indigo-950 font-bold text-xs font-mono uppercase">
-            1. Author the Task
-          </div>
-          <div className="p-5 text-xs text-gray-500 leading-relaxed space-y-1">
-            <p className="font-bold text-gray-700">Set canonical constraints:</p>
-            <p>Define title, detailed watch instructions, and reward allocations in GEM CENTS. Formulates repeat windows, cooldown limits, and expiration criteria.</p>
-          </div>
+      {/* Compact Filter & Search Toolbar */}
+      <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-2 shadow-xs flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="relative flex-1 min-w-[160px] max-w-xs">
+          <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
+          <input
+            type="text"
+            placeholder="Search tasks..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full pl-8 pr-2 py-1 border border-gray-200 dark:border-gray-700 rounded-lg outline-none font-medium bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-emerald-500"
+          />
         </div>
 
-        {/* Step 2 */}
-        <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-sm" id="arch-step-2">
-          <div className="bg-indigo-100/50 px-5 py-3 border-b border-indigo-100/40 text-indigo-950 font-bold text-xs font-mono uppercase">
-            2. Assign to Farms
-          </div>
-          <div className="p-5 text-xs text-gray-500 leading-relaxed space-y-1">
-            <p className="font-bold text-gray-700">Stock internal units:</p>
-            <p>Select any stocked Farm from your catalog. Once assigned, this task is embedded into the Farm unit for all authorized buyers automatically.</p>
-          </div>
-        </div>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
+          <select
+            value={campaignFilter}
+            onChange={(e) => setCampaignFilter(e.target.value)}
+            className="px-2.5 py-1 border border-gray-200 dark:border-gray-700 rounded-lg outline-none bg-gray-50 dark:bg-gray-800 font-medium text-gray-700 dark:text-gray-300 max-w-[160px] truncate"
+          >
+            <option value="all">All Cities ({campaigns.length})</option>
+            {campaigns.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
 
-        {/* Step 3 */}
-        <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-sm" id="arch-step-3">
-          <div className="bg-indigo-100/50 px-5 py-3 border-b border-indigo-100/40 text-indigo-950 font-bold text-xs font-mono uppercase">
-            3. Manage Without Destruction
-          </div>
-          <div className="p-5 text-xs text-gray-500 leading-relaxed space-y-1">
-            <p className="font-bold text-gray-700">Protected Integrity:</p>
-            <p>Once a task receives its first submission, it locks. Editing specifications creates a safe historical snapshot to prevent downstream payout conflicts.</p>
-          </div>
+          <select
+            value={farmFilter}
+            onChange={(e) => setFarmFilter(e.target.value)}
+            className="px-2.5 py-1 border border-gray-200 dark:border-gray-700 rounded-lg outline-none bg-gray-50 dark:bg-gray-800 font-medium text-gray-700 dark:text-gray-300 max-w-[160px] truncate"
+          >
+            <option value="all">All Farms ({farms.length})</option>
+            {farms.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.title}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-2.5 py-1 border border-gray-200 dark:border-gray-700 rounded-lg outline-none bg-gray-50 dark:bg-gray-800 font-medium text-gray-700 dark:text-gray-300"
+          >
+            <option value="all">All Statuses</option>
+            <option value="published">Published</option>
+            <option value="draft">Draft</option>
+            <option value="paused">Paused</option>
+            <option value="closed">Closed</option>
+          </select>
         </div>
       </div>
 
-      {/* Tasks Catalog Cards */}
-      <div className="space-y-4" id="tasks-catalog-section">
-        <div className="flex items-center justify-between" id="table-header">
-          <h3 className="font-bold text-gray-800 text-base">Tasks Library</h3>
-          <span className="text-xs text-gray-400 font-mono">{tasks.length} tasks registered</span>
-        </div>
-
-        {tasks.length === 0 ? (
-          <div className="bg-white border border-gray-150 rounded-2xl p-12 text-center text-gray-400 text-sm shadow-sm" id="empty-tasks-msg">
-            No global tasks authored yet. Click 'Author Global Task' above to build a completion item.
+      {/* Clean Minimal List View */}
+      <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden shadow-xs">
+        {filteredTasks.length === 0 ? (
+          <div className="p-8 text-center text-xs text-gray-400">
+            No tasks match your filters. Click "Author New Task" to create one.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="tasks-cards-grid">
-            {tasks.map((task) => {
-              const associatedFarm = farms.find((f) => f.id === task.farm_id);
-              const isLocked = task.locked;
+          <div className="divide-y divide-gray-100 dark:divide-gray-800/80">
+            {/* List Table Header */}
+            <div className="px-4 py-2 bg-gray-50/80 dark:bg-gray-800/50 flex items-center justify-between text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+              <div className="flex items-center space-x-3 flex-1 min-w-0">
+                <span className="w-16">Status</span>
+                <span>Task Name</span>
+              </div>
+              <div className="flex items-center space-x-4 shrink-0">
+                <span className="hidden sm:inline w-28 text-right">Placement</span>
+                <span className="w-20 text-right">Reward</span>
+                <span className="w-28 text-right">Actions</span>
+              </div>
+            </div>
+
+            {/* List Rows */}
+            {filteredTasks.map((t) => {
+              const farm = farms.find((f) => f.id === t.farm_id);
+              const campaign = campaigns.find((c) => c.id === t.campaign_id);
+              const hasVideo = Boolean(t.verification_config?.video_id || t.activities?.some((a) => a.video_id));
+
               return (
-                <div key={task.id} className="bg-white border border-gray-100 rounded-2xl p-5 shadow-sm space-y-4 hover:shadow-md transition flex flex-col justify-between" id={`card-${task.id}`}>
-                  <div className="space-y-2.5">
-                    {/* Header: Title and Reward */}
-                    <div className="flex justify-between items-start gap-2">
-                      <div className="space-y-1">
-                        <div className="flex items-center flex-wrap gap-1.5">
-                          <span className="font-bold text-gray-950 text-base leading-tight">{task.title}</span>
-                        </div>
-                        <p className="text-xs text-gray-400 line-clamp-1">{task.instructions}</p>
-                      </div>
-                      <span className="text-sm font-bold text-emerald-800 font-mono bg-emerald-50/50 border border-emerald-100 px-2 py-0.5 rounded-lg flex-shrink-0">
-                        {(task.reward_cents / 100).toFixed(2)} GEM
+                <div
+                  key={t.id}
+                  onClick={() => setActiveTaskDetail(t)}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-gray-50/80 dark:hover:bg-gray-800/50 transition cursor-pointer group text-xs"
+                >
+                  {/* Left Section: Status & Title */}
+                  <div className="flex items-center space-x-3 flex-1 min-w-0">
+                    {/* Status Pill */}
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider shrink-0 text-center w-16 ${
+                        t.status === 'published'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300'
+                          : t.status === 'paused'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+                          : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
+                      }`}
+                    >
+                      {t.status}
+                    </span>
+
+                    {/* Title */}
+                    <div className="min-w-0 flex-1 flex items-center space-x-2">
+                      <span className="font-semibold text-gray-900 dark:text-gray-100 truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                        {t.title}
                       </span>
-                    </div>
-
-                    <div className="space-y-2 pt-3 border-t border-gray-50 text-[11px]">
-                      {/* Farm Assignment */}
-                      <div className="flex items-center justify-between">
-                        <span className="text-gray-400 font-mono uppercase">Attached Farm</span>
-                        {associatedFarm ? (
-                          <div className="flex items-center space-x-1 font-bold text-amber-900">
-                            <Sprout className="h-3.5 w-3.5 text-amber-600" />
-                            <span>{associatedFarm.title}</span>
-                          </div>
-                        ) : (
-                          <span className="text-gray-450 italic">None</span>
-                        )}
-                      </div>
-
-                      {/* Video configuration */}
-                      <div className="flex items-center justify-between">
-                        <span className="text-gray-400 font-mono uppercase">Video Specs</span>
-                        {task.verification_config?.video_id ? (
-                          <div className="flex items-center space-x-1 font-mono text-gray-700 font-medium">
-                            <Play className="h-3 w-3 text-red-500 fill-red-500" />
-                            <span>{task.verification_config.video_id} ({task.verification_config.min_watch_seconds}s)</span>
-                          </div>
-                        ) : (
-                          <span className="text-gray-450 italic">Manual</span>
-                        )}
-                      </div>
-
-                      {/* Recurrence & Method */}
-                      <div className="flex items-center justify-between">
-                        <span className="text-gray-400 font-mono uppercase">Repeat Rule</span>
-                        <span className="font-bold text-gray-700 uppercase font-mono text-[10px]">
-                          {task.repeat_type} {task.repeat_type === 'cooldown' && `(${task.cooldown_seconds}s)`}
+                      {hasVideo && (
+                        <span className="inline-flex items-center px-1.5 py-0.2 text-[9px] font-bold rounded bg-red-50 text-red-600 dark:bg-red-950/60 dark:text-red-400 border border-red-200/50 dark:border-red-900/50 shrink-0">
+                          <Play className="h-2.5 w-2.5 mr-0.5 fill-current" />
+                          YT
                         </span>
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <span className="text-gray-400 font-mono uppercase">Verification</span>
-                        <span className={`inline-flex px-1.5 py-0.5 text-[9px] font-bold font-mono rounded uppercase ${
-                          task.verification_method === 'webhook' ? 'bg-indigo-50 text-indigo-800 border border-indigo-100' :
-                          task.verification_method === 'manual' ? 'bg-amber-50 text-amber-800 border border-amber-100' :
-                          'bg-gray-50 text-gray-600 border border-gray-100'
-                        }`}>
-                          {task.verification_method}
-                        </span>
-                      </div>
+                      )}
                     </div>
                   </div>
 
-                  {/* Actions */}
-                  <div className="flex items-center justify-end space-x-2 pt-3 border-t border-gray-50" id="card-actions">
-                    <button
-                      onClick={() => openEditModal(task)}
-                      className="inline-flex items-center space-x-1 px-3 py-1.5 bg-gray-50 text-gray-600 hover:bg-gray-100 rounded-lg text-xs font-semibold transition border border-gray-200"
-                      title={isLocked ? "Edit specifications safely" : "Edit specs"}
-                    >
-                      <Edit2 className="h-3.5 w-3.5" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      onClick={() => handleDelete(task)}
-                      className="inline-flex items-center space-x-1 px-3 py-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-lg text-xs font-semibold transition border border-rose-100"
-                      title="Delete Task"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Remove</span>
-                    </button>
+                  {/* Right Section: Placement, Reward & Quick Actions */}
+                  <div className="flex items-center space-x-4 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    {/* Placement (Minimal text) */}
+                    <div className="hidden sm:block w-28 text-right truncate text-[11px] text-gray-400 dark:text-gray-500">
+                      {farm?.title || campaign?.title || 'Global'}
+                    </div>
+
+                    {/* Reward */}
+                    <div className="w-20 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400 text-xs">
+                      {formatGemAmount(t.reward_cents)}
+                    </div>
+
+                    {/* Action Controls */}
+                    <div className="w-28 flex items-center justify-end space-x-1">
+                      {t.status !== 'published' ? (
+                        <button
+                          onClick={() => handleToggleStatus(t, 'published')}
+                          className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold transition"
+                          title="Publish Task"
+                        >
+                          Publish
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleToggleStatus(t, 'paused')}
+                          className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-bold transition"
+                          title="Pause Task"
+                        >
+                          Pause
+                        </button>
+                      )}
+
+                      <button
+                        onClick={() => handleDuplicate(t)}
+                        className="p-1 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 rounded transition"
+                        title="Duplicate"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => openEditModal(t)}
+                        className="p-1 text-gray-400 hover:text-blue-600 rounded transition"
+                        title="Edit"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(t)}
+                        className="p-1 text-gray-400 hover:text-rose-600 rounded transition"
+                        title="Delete"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -414,282 +513,20 @@ export default function TasksView({
         )}
       </div>
 
-      {/* Authoring Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 overflow-y-auto" id="task-modal">
-          <div className="bg-white rounded-3xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col my-8" id="modal-content">
-            <div className="px-6 py-5 bg-indigo-950 text-white flex items-center justify-between" id="modal-header">
-              <div>
-                <h3 className="font-bold text-lg">
-                  {editingTask ? (editingTask.locked ? 'Edit Immutably' : 'Edit Specifications') : 'Author Global Task'}
-                </h3>
-                <p className="text-xs text-indigo-300 mt-0.5">Connected directly to active Google Firestore cluster.</p>
-              </div>
-              <button onClick={() => setShowModal(false)} className="text-indigo-100 hover:text-white" id="close-modal-btn">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSave} className="p-6 space-y-5 overflow-y-auto" id="modal-form">
-              {editingTask?.locked && (
-                <div className="p-3.5 bg-amber-50 border border-amber-100 rounded-2xl flex items-start space-x-2 text-amber-950 text-xs" id="locked-warning">
-                  <AlertCircle className="h-4 w-4 text-amber-700 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <strong>Task is locked:</strong> Submissions exist under these terms. Mutating specifications will silently store a frozen snapshot in the database to preserve history. Payouts made yesterday will remain unaffected.
-                  </div>
-                </div>
-              )}
-
-              {/* Title */}
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-gray-700 uppercase">Task Heading / Title</label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g., Introduction to Cyber-Harvesting"
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
-                  id="form-title"
-                />
-              </div>
-
-              {/* Instructions */}
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-gray-700 uppercase">Detailed Instructions</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={instructions}
-                  onChange={(e) => setInstructions(e.target.value)}
-                  placeholder="Tell the user exactly what to do to earn points..."
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none"
-                  id="form-instructions"
-                />
-              </div>
-
-              {/* Reward & Farm placement selection */}
-              <div className="grid grid-cols-2 gap-4" id="form-specs-grid-1">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-700 uppercase">Reward Points (GEM CENTS)</label>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    value={rewardCents}
-                    onChange={(e) => setRewardCents(Number(e.target.value))}
-                    placeholder="e.g., 500 for 5.00 GEM"
-                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
-                    id="form-reward-cents"
-                  />
-                  <p className="text-[10px] text-gray-400">100 Cents = 1 GEM COIN. Stored as BIGINT.</p>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-700 uppercase flex items-center space-x-1">
-                    <Sprout className="h-3.5 w-3.5 text-amber-600" />
-                    <span>Assign to Farm Template</span>
-                  </label>
-                  <select
-                    value={farmId}
-                    onChange={(e) => setFarmId(e.target.value)}
-                    required
-                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                    id="form-farm-id"
-                  >
-                    <option value="" disabled>Select Farm Destination</option>
-                    {farms.map((f) => (
-                      <option key={f.id} value={f.id}>{f.title}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Completion recurrence settings */}
-              <div className="grid grid-cols-3 gap-4 border-t border-gray-100 pt-4" id="recurrence-grid">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-700 uppercase">Repeat Rule</label>
-                  <select
-                    value={repeatType}
-                    onChange={(e) => setRepeatType(e.target.value as any)}
-                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                    id="form-repeat-type"
-                  >
-                    <option value="once">Once Ever</option>
-                    <option value="daily">Daily Reset</option>
-                    <option value="cooldown">Cooldown Interval</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-700 uppercase">Cooldown (Sec)</label>
-                  <input
-                    type="number"
-                    disabled={repeatType !== 'cooldown'}
-                    value={cooldownSeconds}
-                    onChange={(e) => setCooldownSeconds(e.target.value ? Number(e.target.value) : '')}
-                    placeholder="e.g., 3600"
-                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none font-mono disabled:bg-gray-100 disabled:text-gray-400"
-                    id="form-cooldown"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-700 uppercase">Max Sub./User</label>
-                  <input
-                    type="number"
-                    value={maxCompletionsPerUser}
-                    onChange={(e) => setMaxCompletionsPerUser(e.target.value ? Number(e.target.value) : '')}
-                    placeholder="e.g., 1"
-                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
-                    id="form-max-completions-per-user"
-                  />
-                </div>
-              </div>
-
-              {/* Verification & Webhook Details */}
-              <div className="grid grid-cols-2 gap-4 border-t border-gray-100 pt-4" id="verification-method-grid">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-700 uppercase">Verification Method</label>
-                  <select
-                    value={verificationMethod}
-                    onChange={(e) => setVerificationMethod(e.target.value as any)}
-                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                    id="form-verification-method"
-                  >
-                    <option value="webhook">Automated YouTube Verification</option>
-                    <option value="manual">Manual Admin Review</option>
-                    <option value="sdk_event">App Integration Event</option>
-                    <option value="pixel">Web Tracking Event</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-gray-700 uppercase">Auto-Timeout (Sec)</label>
-                  <input
-                    type="number"
-                    disabled={verificationMethod === 'manual'}
-                    value={verificationTimeoutSeconds}
-                    onChange={(e) => setVerificationTimeoutSeconds(e.target.value ? Number(e.target.value) : '')}
-                    placeholder="3600"
-                    className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm focus:ring-2 focus:ring-indigo-500 outline-none font-mono disabled:bg-gray-100 disabled:text-gray-400"
-                    id="form-verification-timeout"
-                  />
-                </div>
-              </div>
-
-              {/* YouTube Video Specifics (only visible for webhooks or video tasks) */}
-              {verificationMethod !== 'manual' && (
-                <div className="bg-gray-50 rounded-2xl p-5 border border-gray-100 space-y-4" id="youtube-specs-section">
-                  <div className="flex items-center space-x-2 text-indigo-950 font-bold text-xs font-mono uppercase" id="yt-header">
-                    <Play className="h-4 w-4 text-red-600 fill-red-600" />
-                    <span>Embedded YouTube qualified-Viewing Settings</span>
-                  </div>
-
-                  {/* YouTube URL & Video ID */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" id="yt-form-grid-1">
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase">YouTube Source URL</label>
-                      <input
-                        type="url"
-                        value={youtubeUrl}
-                        onChange={(e) => {
-                          setYoutubeUrl(e.target.value);
-                          const vid = e.target.value.split('v=')[1]?.split('&')[0];
-                          if (vid) setVideoId(vid);
-                        }}
-                        placeholder="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-                        className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
-                        id="form-yt-url"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase">Computed Video ID</label>
-                      <input
-                        type="text"
-                        value={videoId}
-                        onChange={(e) => setVideoId(e.target.value)}
-                        placeholder="dQw4w9WgXcQ"
-                        className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
-                        id="form-yt-videoid"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Watch duration & Skip tolerance */}
-                  <div className="grid grid-cols-2 gap-4" id="yt-form-grid-2">
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase">Min Watch Duration (Sec)</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={minWatchSeconds}
-                        onChange={(e) => setMinWatchSeconds(Number(e.target.value))}
-                        className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
-                        id="form-yt-watch-duration"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[10px] font-bold text-gray-500 uppercase">Seek/Skip Tolerance (Sec)</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={seekToleranceSeconds}
-                        onChange={(e) => setSeekToleranceSeconds(Number(e.target.value))}
-                        className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs focus:ring-2 focus:ring-indigo-500 outline-none font-mono"
-                        id="form-yt-seek-tolerance"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Safety switches */}
-                  <div className="flex flex-col sm:flex-row sm:space-x-4 space-y-2 sm:space-y-0 text-xs text-gray-700" id="yt-switches">
-                    <label className="flex items-center space-x-2 cursor-pointer" id="focus-rule-label">
-                      <input
-                        type="checkbox"
-                        checked={focusRuleEnabled}
-                        onChange={(e) => setFocusRuleEnabled(e.target.checked)}
-                        className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                        id="form-focus-rule"
-                      />
-                      <span>Enable Focus/Visibility Rule (Pause if tab hidden)</span>
-                    </label>
-
-                    <label className="flex items-center space-x-2 cursor-pointer" id="replay-rule-label">
-                      <input
-                        type="checkbox"
-                        checked={replayRuleEnabled}
-                        onChange={(e) => setReplayRuleEnabled(e.target.checked)}
-                        className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
-                        id="form-replay-rule"
-                      />
-                      <span>Enable Replay Rules (Repeat views earn again)</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-4 border-t border-gray-100 flex items-center justify-end space-x-3" id="form-actions">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 transition"
-                  id="cancel-btn"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm"
-                  id="save-btn"
-                >
-                  {editingTask ? 'Apply Changes' : 'Publish Task'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Task Edit Modal */}
+      <TaskEditModal
+        isOpen={showTaskModal}
+        onClose={() => {
+          setShowTaskModal(false);
+          setTaskToEdit(null);
+        }}
+        task={taskToEdit}
+        farms={farms}
+        campaigns={campaigns}
+        onRefresh={onRefresh}
+        adminId={adminId}
+        adminEmail={adminEmail}
+      />
     </div>
   );
 }

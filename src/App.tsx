@@ -3,6 +3,7 @@ import { collection, getDocs, doc, getDoc, query, where, setDoc, onSnapshot } fr
 import { db, auth, googleProvider, signInWithPopup, signOut } from './firebase';
 import { onAuthStateChanged, GoogleAuthProvider } from 'firebase/auth';
 import { isDatabaseEmpty, seedDummyData } from './utils/seeder';
+import { getInitials } from './utils/formatters';
 import { Menu, Sun, Moon } from 'lucide-react';
 
 // Import Views
@@ -10,14 +11,20 @@ import LandingPage from './components/LandingPage';
 import Sidebar from './components/Sidebar';
 import DashboardView from './components/DashboardView';
 import CampaignsView from './components/CampaignsView';
+import GlobalCampaignsView from './components/GlobalCampaignsView';
 import FarmsView from './components/FarmsView';
 import TasksView from './components/TasksView';
 import YouTubeLibraryView from './components/YouTubeLibraryView';
 import SubmissionsView from './components/SubmissionsView';
 import PayoutRequestsView from './components/PayoutRequestsView';
 import UsersView from './components/UsersView';
+import DataManagerView from './components/DataManagerView';
+import ReportsView from './components/ReportsView';
+import SettingsView from './components/SettingsView';
 import AiGuideModerationView from './components/AiGuideModerationView';
 import AuditLogView from './components/AuditLogView';
+import AdminProfileModal from './components/AdminProfileModal';
+import GeminiAdminDrawer from './components/GeminiAdminDrawer';
 
 // Types
 import { Campaign, Farm, Task, Submission, Profile, LedgerEntry, PayoutRequest, AiConversation, AiMessage, AuditLog } from './types';
@@ -70,7 +77,8 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 }
 
 export default function App() {
-  const [adminUser, setAdminUser] = useState<{ role: 'super_admin' | 'admin'; email: string; name: string } | null>(null);
+  const [adminUser, setAdminUser] = useState<{ role: 'super_admin' | 'admin'; email: string; name: string; photoUrl?: string } | null>(null);
+  const [showAdminProfileModal, setShowAdminProfileModal] = useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [loading, setLoading] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -171,10 +179,13 @@ export default function App() {
           
           if (!adminSnap.empty) {
             const adminDoc = adminSnap.docs[0].data();
+            const rawName = adminDoc.display_name || user.displayName || adminDoc.email?.split('@')[0] || 'Admin';
+            const cleanName = (rawName === 'TheKenny Chessney' || rawName.includes('Chessney')) ? 'Admin' : rawName;
             setAdminUser({
               role: adminDoc.role as 'super_admin' | 'admin',
               email: user.email,
-              name: user.displayName || adminDoc.email.split('@')[0]
+              name: cleanName,
+              photoUrl: adminDoc.photo_url || user.photoURL || undefined
             });
             setAuthState('authorized');
           } else if (user.email === 'chessneythekenny@gmail.com') {
@@ -187,10 +198,12 @@ export default function App() {
               disabled_at: null,
               last_login_at: new Date().toISOString(),
               created_at: new Date().toISOString(),
-              email: user.email
+              email: user.email,
+              display_name: 'Admin',
+              photo_url: user.photoURL || ''
             };
             try {
-              await setDoc(ref, adminData);
+              await setDoc(ref, adminData, { merge: true });
             } catch (err) {
               handleFirestoreError(err, OperationType.WRITE, `admin_users/${user.uid}`);
               return;
@@ -198,7 +211,8 @@ export default function App() {
             setAdminUser({
               role: 'super_admin',
               email: user.email,
-              name: user.displayName || 'Chessney'
+              name: 'Admin',
+              photoUrl: user.photoURL || undefined
             });
             setAuthState('authorized');
           } else {
@@ -356,6 +370,7 @@ export default function App() {
 
     switch (activeTab) {
       case 'dashboard':
+      case 'overview':
         return (
           <DashboardView
             campaigns={campaigns}
@@ -366,13 +381,28 @@ export default function App() {
             flaggedMessages={aiMessages.filter((m) => m.flagged)}
             setActiveTab={setActiveTab}
             adminName={adminUser.name}
+            adminPhotoUrl={adminUser.photoUrl}
+            onOpenAdminProfile={() => setShowAdminProfileModal(true)}
           />
         );
       case 'campaigns':
+      case 'cities':
         return (
           <CampaignsView
             campaigns={campaigns}
             farms={farms}
+            tasks={tasks}
+            onRefresh={handleRefresh}
+            adminId={adminUser.role === 'super_admin' ? 'admin_1' : 'admin_2'}
+            adminEmail={adminUser.email}
+          />
+        );
+      case 'global_campaigns':
+        return (
+          <GlobalCampaignsView
+            campaigns={campaigns}
+            farms={farms}
+            tasks={tasks}
             onRefresh={handleRefresh}
             adminId={adminUser.role === 'super_admin' ? 'admin_1' : 'admin_2'}
             adminEmail={adminUser.email}
@@ -411,6 +441,7 @@ export default function App() {
           />
         );
       case 'submissions':
+      case 'reviews':
         return (
           <SubmissionsView
             submissions={submissions}
@@ -437,6 +468,43 @@ export default function App() {
             ledgerEntries={ledgerEntries}
             onRefresh={handleRefresh}
             adminId={adminUser.role === 'super_admin' ? 'admin_1' : 'admin_2'}
+            adminEmail={adminUser.email}
+            adminRole={adminUser.role}
+          />
+        );
+      case 'data_manager':
+      case 'datamanager':
+        if (adminUser.role !== 'super_admin') {
+          setActiveTab('dashboard');
+          return null;
+        }
+        return (
+          <DataManagerView
+            campaigns={campaigns}
+            farms={farms}
+            tasks={tasks}
+            profiles={profiles}
+            submissions={submissions}
+            payoutRequests={payoutRequests}
+            auditLogs={auditLogs}
+            onRefresh={handleRefresh}
+            adminEmail={adminUser.email}
+          />
+        );
+      case 'reports':
+        return (
+          <ReportsView
+            campaigns={campaigns}
+            farms={farms}
+            tasks={tasks}
+            profiles={profiles}
+            submissions={submissions}
+            payoutRequests={payoutRequests}
+          />
+        );
+      case 'settings':
+        return (
+          <SettingsView
             adminEmail={adminUser.email}
             adminRole={adminUser.role}
           />
@@ -488,11 +556,13 @@ export default function App() {
         adminRole={adminUser.role}
         adminEmail={adminUser.email}
         adminName={adminUser.name}
+        adminPhotoUrl={adminUser.photoUrl}
         onLogout={handleLogout}
         onTriggerSeeder={handleSeedData}
         seeding={seeding}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
+        onOpenAdminProfile={() => setShowAdminProfileModal(true)}
       />
 
       {/* Main Content Pane */}
@@ -518,7 +588,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Header Actions: Theme Toggle Button */}
+          {/* Right Header Actions: Theme Toggle Button + Admin Profile Avatar (Initials Only) */}
           <div className="flex items-center space-x-3" id="header-right">
             <button
               onClick={toggleTheme}
@@ -539,6 +609,16 @@ export default function App() {
                 </>
               )}
             </button>
+
+            {/* Admin Profile Avatar (Initials Only - Click to Edit) */}
+            <button
+              onClick={() => setShowAdminProfileModal(true)}
+              className="w-8 h-8 rounded-full border-2 border-emerald-500 bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center font-extrabold text-xs transition-all hover:scale-105 cursor-pointer shadow-xs shrink-0"
+              title="Click to edit admin profile"
+              aria-label="Edit admin profile"
+            >
+              <span>{getInitials(adminUser.name)}</span>
+            </button>
           </div>
         </header>
 
@@ -547,6 +627,28 @@ export default function App() {
           {renderActiveView()}
         </main>
       </div>
+
+      {/* Admin Profile Modal */}
+      <AdminProfileModal
+        isOpen={showAdminProfileModal}
+        onClose={() => setShowAdminProfileModal(false)}
+        adminEmail={adminUser.email}
+        adminName={adminUser.name}
+        adminRole={adminUser.role}
+        onProfileUpdated={(updatedName, updatedPhoto) => {
+          setAdminUser((prev) => prev ? { ...prev, name: updatedName, photoUrl: updatedPhoto } : null);
+        }}
+      />
+
+      {/* Gemini AI Admin Assistant Drawer */}
+      <GeminiAdminDrawer
+        activeTab={activeTab}
+        campaigns={campaigns}
+        farms={farms}
+        tasks={tasks}
+        adminEmail={adminUser.email}
+        onRefresh={handleRefresh}
+      />
     </div>
   );
 }

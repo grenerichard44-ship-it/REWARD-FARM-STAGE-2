@@ -2,6 +2,7 @@ import React from 'react';
 import {
   LayoutDashboard,
   MapPin,
+  Layers,
   Sprout,
   Video,
   ClipboardCheck,
@@ -11,9 +12,13 @@ import {
   ShieldCheck,
   LogOut,
   Database,
+  BarChart3,
+  Settings as SettingsIcon,
   X,
-  Youtube
+  Youtube,
+  Edit2
 } from 'lucide-react';
+import { getInitials } from '../utils/formatters';
 
 interface SidebarProps {
   activeTab: string;
@@ -21,11 +26,13 @@ interface SidebarProps {
   adminRole: 'super_admin' | 'admin';
   adminEmail: string;
   adminName: string;
+  adminPhotoUrl?: string;
   onLogout: () => void;
   onTriggerSeeder: () => void;
   seeding: boolean;
   isOpen: boolean;
   onClose: () => void;
+  onOpenAdminProfile?: () => void;
 }
 
 export default function Sidebar({
@@ -34,22 +41,28 @@ export default function Sidebar({
   adminRole,
   adminEmail,
   adminName,
+  adminPhotoUrl,
   onLogout,
   onTriggerSeeder,
   seeding,
   isOpen,
-  onClose
+  onClose,
+  onOpenAdminProfile
 }: SidebarProps) {
   const menuItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: ['admin', 'super_admin'] },
+    { id: 'dashboard', label: 'Overview', icon: LayoutDashboard, roles: ['admin', 'super_admin'] },
     { id: 'campaigns', label: 'Campaign Cities', icon: MapPin, roles: ['admin', 'super_admin'] },
-    { id: 'farms', label: 'Farms Catalog', icon: Sprout, roles: ['admin', 'super_admin'] },
-    { id: 'tasks', label: 'Tasks Library', icon: Video, roles: ['admin', 'super_admin'] },
-    { id: 'youtube', label: 'YouTube Library', icon: Youtube, roles: ['admin', 'super_admin'] },
-    { id: 'submissions', label: 'Submissions', icon: ClipboardCheck, roles: ['admin', 'super_admin'] },
-    { id: 'payouts', label: 'Payout Requests', icon: ReceiptText, roles: ['admin', 'super_admin'] },
-    { id: 'users', label: 'Users & Tallies', icon: Users, roles: ['admin', 'super_admin'] },
-    { id: 'aiguide', label: 'Support Chats', icon: MessageSquareCode, roles: ['admin', 'super_admin'] },
+    { id: 'global_campaigns', label: 'Campaigns', icon: Layers, roles: ['admin', 'super_admin'] },
+    { id: 'farms', label: 'Farms', icon: Sprout, roles: ['admin', 'super_admin'] },
+    { id: 'tasks', label: 'Tasks', icon: Video, roles: ['admin', 'super_admin'] },
+    { id: 'youtube', label: 'Videos', icon: Youtube, roles: ['admin', 'super_admin'] },
+    { id: 'submissions', label: 'Reviews', icon: ClipboardCheck, roles: ['admin', 'super_admin'] },
+    { id: 'payouts', label: 'Payouts', icon: ReceiptText, roles: ['admin', 'super_admin'] },
+    { id: 'users', label: 'Users', icon: Users, roles: ['admin', 'super_admin'] },
+    { id: 'data_manager', label: 'Data Manager', icon: Database, roles: ['super_admin'] },
+    { id: 'reports', label: 'Reports', icon: BarChart3, roles: ['admin', 'super_admin'] },
+    { id: 'settings', label: 'Settings', icon: SettingsIcon, roles: ['admin', 'super_admin'] },
+    { id: 'aiguide', label: 'AI Assistant', icon: MessageSquareCode, roles: ['admin', 'super_admin'] },
     { id: 'audit', label: 'Audit Log', icon: ShieldCheck, roles: ['super_admin'] }
   ];
 
@@ -91,13 +104,31 @@ export default function Sidebar({
           </button>
         </div>
 
-        {/* Admin Quick Profile Area */}
-        <div className="px-6 py-4 border-b border-emerald-900/40 bg-emerald-950/40 flex items-center space-x-3" id="sidebar-profile">
-          <div className="h-10 w-10 rounded-full bg-emerald-800 border-2 border-emerald-700/60 flex items-center justify-center font-bold text-white shadow-inner" id="profile-avatar">
-            {adminName.charAt(0)}
+        {/* Admin Quick Profile Area (Clickable to Edit Account) */}
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenAdminProfile) onOpenAdminProfile();
+            onClose();
+          }}
+          className="w-full px-5 py-3.5 border-b border-emerald-900/40 bg-emerald-950/40 hover:bg-emerald-900/40 transition flex items-center space-x-3 text-left cursor-pointer group"
+          id="sidebar-profile"
+          title="Click to Edit Admin Account"
+        >
+          <div className="h-10 w-10 rounded-full bg-emerald-800 border-2 border-emerald-600/80 group-hover:border-emerald-400 flex items-center justify-center font-bold text-white shadow-inner shrink-0 transition overflow-hidden" id="profile-avatar">
+            {adminPhotoUrl ? (
+              <img src={adminPhotoUrl} alt={adminName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+            ) : (
+              <span>{getInitials(adminName)}</span>
+            )}
           </div>
           <div className="flex-1 min-w-0" id="profile-meta">
-            <p className="text-sm font-semibold text-white truncate" id="profile-name">{adminName}</p>
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-white truncate group-hover:text-emerald-300 transition" id="profile-name">
+                {adminName}
+              </p>
+              <Edit2 className="h-3.5 w-3.5 text-emerald-400 opacity-0 group-hover:opacity-100 transition shrink-0 ml-1" />
+            </div>
             <div className="flex items-center space-x-1.5 mt-0.5" id="profile-role-badge">
               <span className={`inline-block px-2 py-0.5 text-[9px] font-mono font-extrabold rounded-full ${
                 adminRole === 'super_admin' ? 'bg-indigo-900/80 text-indigo-300 border border-indigo-700/40' : 'bg-emerald-900 text-emerald-300 border border-emerald-800'
@@ -106,7 +137,7 @@ export default function Sidebar({
               </span>
             </div>
           </div>
-        </div>
+        </button>
 
         {/* Main Menu Items */}
         <div className="flex-1 overflow-y-auto px-4 py-6 space-y-1.5" id="sidebar-menu">

@@ -52,6 +52,7 @@ export interface Campaign {
   created_at: string;
   updated_at: string;
   attached_farm_ids?: string[]; // list of attached farm IDs
+  attached_task_ids?: string[]; // list of attached task IDs
 }
 
 export interface Farm {
@@ -67,6 +68,19 @@ export interface Farm {
   updated_at: string;
   expected_activity_level: 'low' | 'medium' | 'high';
   ownership_count: number;
+}
+
+export interface TaskActivity {
+  id: string;
+  type: 'watch_video' | 'like_video' | 'comment_video' | 'submit_proof' | 'visit_link' | 'custom';
+  title: string;
+  description?: string;
+  youtube_url?: string;
+  video_id?: string;
+  thumbnail_url?: string;
+  min_watch_seconds?: number;
+  external_url?: string;
+  proof_type?: 'none' | 'text' | 'screenshot' | 'link';
 }
 
 export interface Task {
@@ -96,6 +110,7 @@ export interface Task {
     shared_secret?: string;
     expected_event_name?: string;
   };
+  activities?: TaskActivity[];
   verification_timeout_seconds: number | null;
   created_at: string;
   updated_at: string;
@@ -114,6 +129,7 @@ export interface TaskVersion {
   cooldown_seconds: number | null;
   verification_method: 'webhook' | 'sdk_event' | 'pixel' | 'manual';
   verification_config: any;
+  activities?: TaskActivity[];
   verification_timeout_seconds: number | null;
   campaign_id: string;
   campaign_title: string;

@@ -3,6 +3,7 @@ import { db } from '../firebase';
 import { collection, doc, addDoc, updateDoc } from 'firebase/firestore';
 import { PayoutRequest } from '../types';
 import { ReceiptText, Coins, CheckSquare, Trash, XSquare, Info, ShieldCheck } from 'lucide-react';
+import { formatGemAmount } from '../utils/formatters';
 
 interface PayoutRequestsViewProps {
   payoutRequests: PayoutRequest[];
@@ -75,7 +76,7 @@ export default function PayoutRequestsView({
         </div>
         <div className="bg-emerald-50 border border-emerald-100 px-4 py-2 rounded-xl text-xs font-semibold text-emerald-950 flex items-center space-x-1.5" id="stable-coin-indicator">
           <Coins className="h-4 w-4 text-emerald-700" />
-          <span>Reward Unit: 1 GEM</span>
+          <span>Reward Unit: 1 GEM COIN</span>
         </div>
       </div>
 
@@ -104,7 +105,7 @@ export default function PayoutRequestsView({
                     </div>
                     <div className="text-right">
                       <div className="text-sm font-bold text-emerald-800 font-mono">
-                        {(pay.amount_cents / 100).toFixed(2)} GEM
+                        {formatGemAmount(pay.amount_cents)}
                       </div>
                       <div className="text-[10px] text-gray-400 font-mono mt-0.5">
                         {new Date(pay.created_at).toLocaleDateString()}

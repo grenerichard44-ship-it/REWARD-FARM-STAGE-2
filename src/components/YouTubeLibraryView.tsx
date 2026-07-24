@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { db, auth } from '../firebase';
 import { collection, getDocs, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { Campaign, Farm } from '../types';
+import { formatGemAmount } from '../utils/formatters';
 import { 
   Youtube, Search, Filter, RefreshCw, Eye, EyeOff, Edit3, PlusCircle, 
   ExternalLink, Calendar, CheckSquare, Square, Archive, CheckCircle, 
   MapPin, Sprout, Clock, ThumbsUp, MessageSquare, ChevronLeft, ChevronRight, AlertCircle, Info, Trash2,
-  ChevronDown, ChevronUp
+  ChevronDown, ChevronUp, Play, List
 } from 'lucide-react';
+import YouTubePlaylistWebView from './YouTubePlaylistWebView';
 
 interface YouTubeVideo {
   id: string;
@@ -81,6 +83,9 @@ export default function YouTubeLibraryView({
   const [syncInput, setSyncInput] = useState('');
   const [collapsedChannels, setCollapsedChannels] = useState<Record<string, boolean>>({});
 
+  // View Mode: 'playlist' (YouTube Playlist Drawer WebView) or 'table' (Admin Table)
+  const [viewMode, setViewMode] = useState<'playlist' | 'table'>('playlist');
+
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 15;
@@ -90,6 +95,10 @@ export default function YouTubeLibraryView({
   const [showEditModal, setShowEditModal] = useState(false);
   const [showBulkAssignModal, setShowBulkAssignModal] = useState(false);
   const [showCreateTaskModal, setShowCreateTaskModal] = useState(false);
+  const [showWebViewModal, setShowWebViewModal] = useState(false);
+  const [webViewVideos, setWebViewVideos] = useState<YouTubeVideo[]>([]);
+  const [webViewTitle, setWebViewTitle] = useState('');
+  const [webViewChannel, setWebViewChannel] = useState('');
 
   // Edit fields
   const [editTitle, setEditTitle] = useState('');
@@ -136,9 +145,7 @@ export default function YouTubeLibraryView({
       const videoList: YouTubeVideo[] = [];
       snap.docs.forEach((d) => {
         const data = d.data();
-        if (!d.id.startsWith('fallback_vid_') && !d.id.startsWith('fallback_') && !data.title?.includes('Daily Scripture Reading')) {
-          videoList.push({ id: d.id, ...data } as YouTubeVideo);
-        }
+        videoList.push({ id: d.id, ...data } as YouTubeVideo);
       });
 
       videoList.sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
@@ -184,15 +191,30 @@ export default function YouTubeLibraryView({
     }));
   };
 
-  // Unified Sync Handler
+  // Unified Sync Handler with Smart Mode Auto-Detection
   const handleSync = async () => {
     if (!syncInput.trim()) return;
     setSyncing(true);
     try {
+      const rawInput = syncInput.trim();
+      let detectedMode = syncMode;
+
+      // Smart auto-detect sync mode based on input format
+      const hasMultiple = rawInput.includes(',') || rawInput.includes('\n') || rawInput.includes(';');
+      const isVideoUrlOrId = rawInput.includes('youtube.com') || rawInput.includes('youtu.be') || rawInput.includes('/watch') || rawInput.includes('/shorts/') || /^[a-zA-Z0-9_-]{11}$/.test(rawInput);
+      
+      if (isVideoUrlOrId) {
+        detectedMode = hasMultiple ? 'bulk_links' : 'link';
+      } else if (rawInput.startsWith('@') || rawInput.toLowerCase().includes('channel/')) {
+        detectedMode = hasMultiple ? 'bulk_channels' : 'channel';
+      } else if (hasMultiple) {
+        detectedMode = 'bulk_channels';
+      }
+
       const res = await fetch('/api/v1/admin/youtube/sync', { 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: syncMode, input: syncInput.trim() })
+        body: JSON.stringify({ mode: detectedMode, input: rawInput })
       });
       const data = await res.json();
       if (res.ok && data.success && data.videos) {
@@ -282,6 +304,22 @@ export default function YouTubeLibraryView({
       });
     } catch (err) {
       console.error('Error toggling hide state:', err);
+    }
+  };
+
+  // Delete single video from library (already defined above)
+
+  // Bulk delete selected videos
+  const handleBulkDelete = async () => {
+    if (selectedVideoIds.length === 0) return;
+    if (!window.confirm(`Are you sure you want to delete ${selectedVideoIds.length} selected videos from the library?`)) return;
+    try {
+      for (const vidId of selectedVideoIds) {
+        await deleteDoc(doc(db, 'youtube_videos', vidId));
+      }
+      setSelectedVideoIds([]);
+    } catch (err) {
+      console.error('Error bulk deleting videos:', err);
     }
   };
 
@@ -536,319 +574,184 @@ export default function YouTubeLibraryView({
   };
 
   return (
-    <div className="space-y-6" id="youtube-library-root">
-      {/* Header Block with Actions */}
-      <div className="bg-white p-6 rounded-2xl border border-gray-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shadow-sm" id="library-header-card">
-        <div className="space-y-1">
-          <div className="flex items-center space-x-2">
-            <span className="p-1.5 rounded-lg bg-red-50 text-red-600">
-              <Youtube className="h-6 w-6" />
-            </span>
-            <h1 className="text-xl font-bold text-gray-900">Reward Farm - YouTube Media & Task Center</h1>
-          </div>
-          <p className="text-xs text-gray-500">
-            Manage synced YouTube channels, filter video feeds, assign task rewards, and automate video engagement across Reward Farm campaigns.
-          </p>
-        </div>
-        {videos.length > 0 && (
-          <button
-            onClick={handlePurgeAllVideos}
-            className="px-3 py-1.5 text-xs font-semibold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 rounded-xl border border-red-100 transition flex items-center space-x-1"
-            title="Purge all videos in Firestore library"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Purge All Videos</span>
-          </button>
-        )}
-      </div>
-
-      {/* Unified YouTube Sync Control Center */}
-      <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-4" id="youtube-sync-controls">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-gray-100 pb-3">
-          <div className="flex items-center space-x-2 text-red-600">
-            <RefreshCw className="h-5 w-5" />
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-gray-800">YOUTUBE CHANNEL & LINK SYNC</h3>
-              <p className="text-[11px] text-gray-500">
-                Sync video links, channel handles, or bulk URLs directly into your media library.
-              </p>
-            </div>
+    <div className="space-y-3" id="youtube-library-root">
+      {/* Single Ultra-Sleek Icon-Only Toolbar Chrome */}
+      <div className="bg-white dark:bg-gray-900 p-2 rounded-xl border border-gray-200 dark:border-gray-800 shadow-xs flex flex-wrap items-center justify-between gap-2" id="youtube-compact-toolbar">
+        {/* Left Side: Search + Sync Input & Trigger + Filters */}
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+          {/* Compact Search Input */}
+          <div className="relative flex-1 min-w-[130px] max-w-xs">
+            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search..."
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
+              className="w-full pl-8 pr-2 py-1 border border-gray-200 dark:border-gray-700 dark:bg-gray-800 rounded-lg text-xs focus:ring-1 focus:ring-red-500 focus:outline-none"
+            />
           </div>
 
-          {/* Mode Selector Sub-Menu */}
-          <div className="flex flex-wrap gap-1 bg-gray-50 p-1 rounded-xl border border-gray-200">
+          {/* Compact Sync Action Input & Button */}
+          <div className="flex items-center gap-1 flex-1 min-w-[150px] max-w-sm">
+            <input
+              type="text"
+              value={syncInput}
+              onChange={(e) => setSyncInput(e.target.value)}
+              placeholder="Sync URL or @Handle..."
+              className="w-full px-2.5 py-1 border border-gray-200 dark:border-gray-700 dark:bg-gray-800 rounded-lg text-xs focus:ring-1 focus:ring-red-500 focus:outline-none"
+            />
             <button
-              type="button"
-              onClick={() => { setSyncMode('link'); setSyncInput(''); }}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                syncMode === 'link' 
-                  ? 'bg-red-600 text-white shadow-sm' 
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-              }`}
+              onClick={handleSync}
+              disabled={syncing || !syncInput.trim()}
+              className="p-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg transition disabled:opacity-50 shrink-0"
+              title="Sync YouTube URL or Channel"
             >
-              Link
-            </button>
-            <button
-              type="button"
-              onClick={() => { setSyncMode('bulk_links'); setSyncInput(''); }}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                syncMode === 'bulk_links' 
-                  ? 'bg-red-600 text-white shadow-sm' 
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-              }`}
-            >
-              Bulk Links
-            </button>
-            <button
-              type="button"
-              onClick={() => { setSyncMode('channel'); setSyncInput(''); }}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                syncMode === 'channel' 
-                  ? 'bg-red-600 text-white shadow-sm' 
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-              }`}
-            >
-              Channel
-            </button>
-            <button
-              type="button"
-              onClick={() => { setSyncMode('bulk_channels'); setSyncInput(''); }}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                syncMode === 'bulk_channels' 
-                  ? 'bg-red-600 text-white shadow-sm' 
-                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-              }`}
-            >
-              Bulk Channels
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             </button>
           </div>
-        </div>
 
-        {/* Dynamic Mode Input Field & Action */}
-        <div className="space-y-2">
-          {syncMode === 'link' && (
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={syncInput}
-                onChange={(e) => setSyncInput(e.target.value)}
-                placeholder="e.g. https://www.youtube.com/watch?v=... or Video ID"
-                className="flex-1 px-3 py-2 border border-gray-200 rounded-xl text-xs focus:ring-1 focus:ring-red-500 focus:outline-none"
-              />
-              <button
-                onClick={handleSync}
-                disabled={syncing || !syncInput.trim()}
-                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition shadow-sm disabled:opacity-50 inline-flex items-center space-x-1.5 whitespace-nowrap"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                <span>{syncing ? 'Syncing Link...' : 'Sync Link'}</span>
-              </button>
-            </div>
-          )}
-
-          {syncMode === 'bulk_links' && (
-            <div className="space-y-2">
-              <textarea
-                rows={3}
-                value={syncInput}
-                onChange={(e) => setSyncInput(e.target.value)}
-                placeholder="Enter multiple YouTube URLs or Video IDs (one per line or comma-separated)..."
-                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs focus:ring-1 focus:ring-red-500 focus:outline-none"
-              />
-              <div className="flex justify-end">
-                <button
-                  onClick={handleSync}
-                  disabled={syncing || !syncInput.trim()}
-                  className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition shadow-sm disabled:opacity-50 inline-flex items-center space-x-1.5"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  <span>{syncing ? 'Syncing Bulk Links...' : 'Sync Bulk Links'}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {syncMode === 'channel' && (
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={syncInput}
-                onChange={(e) => setSyncInput(e.target.value)}
-                placeholder="e.g. @ChannelHandle or Channel ID"
-                className="flex-1 px-3 py-2 border border-gray-200 rounded-xl text-xs focus:ring-1 focus:ring-red-500 focus:outline-none"
-              />
-              <button
-                onClick={handleSync}
-                disabled={syncing || !syncInput.trim()}
-                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition shadow-sm disabled:opacity-50 inline-flex items-center space-x-1.5 whitespace-nowrap"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                <span>{syncing ? 'Syncing Channel...' : 'Sync Channel'}</span>
-              </button>
-            </div>
-          )}
-
-          {syncMode === 'bulk_channels' && (
-            <div className="space-y-2">
-              <textarea
-                rows={3}
-                value={syncInput}
-                onChange={(e) => setSyncInput(e.target.value)}
-                placeholder="Enter multiple Channel handles or IDs (one per line, e.g. @ChannelHandle1, @ChannelHandle2)..."
-                className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs focus:ring-1 focus:ring-red-500 focus:outline-none"
-              />
-              <div className="flex justify-end">
-                <button
-                  onClick={handleSync}
-                  disabled={syncing || !syncInput.trim()}
-                  className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition shadow-sm disabled:opacity-50 inline-flex items-center space-x-1.5"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  <span>{syncing ? 'Syncing Channels...' : 'Sync Channels'}</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Synchronization State Banner */}
-      {syncState && (
-        <div className={`p-4 rounded-xl border text-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 ${
-          syncState.status === 'success' 
-            ? 'bg-emerald-50/50 border-emerald-100 text-emerald-800' 
-            : 'bg-red-50/50 border-red-100 text-red-800'
-        }`} id="sync-state-banner">
-          <div className="flex items-center space-x-2">
-            {syncState.status === 'success' ? (
-              <CheckCircle className="h-4 w-4 text-emerald-600 flex-shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 text-red-600 flex-shrink-0" />
-            )}
-            <div>
-              <span className="font-bold">Sync Status: {syncState.status.toUpperCase()}</span>
-              {syncState.last_sync_at && (
-                <span className="text-gray-500 ml-2">({formatDate(syncState.last_sync_at)} at {new Date(syncState.last_sync_at).toLocaleTimeString()})</span>
-              )}
-              {syncState.error_message && (
-                <p className="mt-1 text-[11px] text-gray-500 font-mono">{syncState.error_message}</p>
-              )}
-            </div>
+          {/* Channel Dropdown Filter */}
+          <div className="relative shrink-0">
+            <Youtube className="absolute left-2 top-2 h-3.5 w-3.5 text-red-500 pointer-events-none" />
+            <select
+              value={channelFilter}
+              onChange={(e) => { setChannelFilter(e.target.value); setCurrentPage(1); }}
+              className="pl-7 pr-6 py-1 border border-gray-200 dark:border-gray-700 rounded-lg text-xs bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-red-500 font-medium cursor-pointer appearance-none max-w-[150px] truncate"
+            >
+              <option value="all">All Channels ({videos.length})</option>
+              {uniqueChannels.map((ch) => (
+                <option key={ch.name} value={ch.name}>
+                  {ch.name} ({ch.count})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="absolute right-2 top-2.5 h-3 w-3 text-gray-400 pointer-events-none" />
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-gray-600">
-            <span>Imported: <strong>{syncState.imported_count}</strong></span>
-            <span>Updated: <strong>{syncState.updated_count}</strong></span>
-            <span>Unavailable: <strong>{syncState.skipped_count}</strong></span>
-            {syncState.failed_count > 0 && <span className="text-red-600">Failed: <strong>{syncState.failed_count}</strong></span>}
+
+          {/* Type Filter */}
+          <div className="relative shrink-0">
+            <Filter className="absolute left-2 top-2 h-3.5 w-3.5 text-gray-500 pointer-events-none" />
+            <select
+              value={typeFilter}
+              onChange={(e) => { setTypeFilter(e.target.value); setCurrentPage(1); }}
+              className="pl-7 pr-6 py-1 border border-gray-200 dark:border-gray-700 rounded-lg text-xs bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-red-500 font-medium cursor-pointer appearance-none"
+            >
+              <option value="all">All Types</option>
+              <option value="video">Standard Video</option>
+              <option value="short">Shorts</option>
+              <option value="live">Live</option>
+              <option value="replay">Replays</option>
+            </select>
+            <ChevronDown className="absolute right-2 top-2.5 h-3 w-3 text-gray-400 pointer-events-none" />
+          </div>
+
+          {/* Visibility Filter */}
+          <div className="relative shrink-0">
+            <Eye className="absolute left-2 top-2 h-3.5 w-3.5 text-gray-500 pointer-events-none" />
+            <select
+              value={statusFilter}
+              onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
+              className="pl-7 pr-6 py-1 border border-gray-200 dark:border-gray-700 rounded-lg text-xs bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-red-500 font-medium cursor-pointer appearance-none"
+            >
+              <option value="all">All Visibilities</option>
+              <option value="visible">Visible</option>
+              <option value="hidden">Hidden</option>
+            </select>
+            <ChevronDown className="absolute right-2 top-2.5 h-3 w-3 text-gray-400 pointer-events-none" />
           </div>
         </div>
-      )}
 
-      {/* Toolbar / Filters */}
-      <div className="bg-white p-4 rounded-2xl border border-gray-100 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 shadow-sm" id="library-toolbar">
-        {/* Search */}
-        <div className="relative">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search title, ID, or description..."
-            value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
-            className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-xs focus:ring-1 focus:ring-red-500 focus:border-red-500 focus:outline-none"
-          />
-        </div>
-
-        {/* Dynamic Channel Selection Dropdown (includes all synced channels) */}
-        <div className="relative">
-          <Youtube className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-          <select
-            value={channelFilter}
-            onChange={(e) => { setChannelFilter(e.target.value); setCurrentPage(1); }}
-            className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-xs bg-white focus:outline-none focus:ring-1 focus:ring-red-500 font-medium"
-            id="channel-selection-box"
-          >
-            <option value="all">All Synced Channels ({videos.length} Videos)</option>
-            {uniqueChannels.map((ch) => (
-              <option key={ch.name} value={ch.name}>
-                {ch.name} ({ch.count} {ch.count === 1 ? 'Video' : 'Videos'})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Type Filter */}
-        <div className="relative">
-          <Filter className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-          <select
-            value={typeFilter}
-            onChange={(e) => { setTypeFilter(e.target.value); setCurrentPage(1); }}
-            className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-xs bg-white focus:outline-none focus:ring-1 focus:ring-red-500"
-          >
-            <option value="all">All Media Types</option>
-            <option value="video">Standard Video</option>
-            <option value="short">YouTube Short</option>
-            <option value="live">Live Stream</option>
-            <option value="replay">Live Replay</option>
-          </select>
-        </div>
-
-        {/* Visibility Filter */}
-        <div className="relative">
-          <Eye className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-          <select
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
-            className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-xs bg-white focus:outline-none focus:ring-1 focus:ring-red-500"
-          >
-            <option value="all">All Visibilities</option>
-            <option value="visible">Visible</option>
-            <option value="hidden">Hidden/Archived</option>
-            <option value="unavailable">Unavailable on YT</option>
-          </select>
-        </div>
-
-        {/* Bulk Action Controls */}
-        <div className="flex items-center justify-end space-x-1">
-          {selectedVideoIds.length > 0 ? (
-            <div className="flex items-center space-x-1.5 bg-gray-50 px-2 py-1.5 rounded-xl border border-gray-100">
-              <span className="text-[10px] font-bold text-gray-600 px-1.5 font-mono">{selectedVideoIds.length} Selected</span>
+        {/* Right Side: Selection Actions + View Mode Switcher + Modal Button */}
+        <div className="flex items-center space-x-1.5 shrink-0 ml-auto">
+          {/* Selection Actions */}
+          {selectedVideoIds.length > 0 && (
+            <div className="flex items-center space-x-1 bg-red-50 dark:bg-red-950/40 px-2 py-0.5 rounded-lg border border-red-200 dark:border-red-800">
+              <span className="text-[11px] font-bold text-red-700 dark:text-red-300 font-mono px-0.5">{selectedVideoIds.length}</span>
               <button
                 onClick={() => setShowBulkAssignModal(true)}
-                className="p-1.5 rounded-lg bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 transition"
+                className="p-1 rounded-md bg-white dark:bg-gray-800 hover:bg-gray-100 text-gray-700 dark:text-gray-200"
                 title="Bulk Assign Farms/Campaigns"
               >
                 <PlusCircle className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => setShowCreateTaskModal(true)}
-                className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition"
-                title="Create Tasks from Selection"
+                className="p-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white"
+                title="Create Tasks"
               >
                 <CheckCircle className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => handleBulkToggleVisibility(true)}
-                className="p-1.5 rounded-lg bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 transition"
+                className="p-1 rounded-md bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200"
                 title="Bulk Hide"
               >
                 <EyeOff className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => handleBulkToggleVisibility(false)}
-                className="p-1.5 rounded-lg bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 transition"
+                className="p-1 rounded-md bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200"
                 title="Bulk Unhide"
               >
                 <Eye className="h-3.5 w-3.5" />
               </button>
+              <button
+                onClick={() => handleBulkDelete()}
+                className="p-1 rounded-md bg-red-600 hover:bg-red-700 text-white"
+                title="Bulk Delete"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
             </div>
-          ) : (
-            <span className="text-xs text-gray-400 italic">Select rows for bulk actions</span>
           )}
+
+          {/* View Mode Icon Switcher (No Text Labels) */}
+          <div className="flex items-center bg-gray-100 dark:bg-gray-800 p-0.5 rounded-lg border border-gray-200 dark:border-gray-700">
+            <button
+              onClick={() => setViewMode('playlist')}
+              className={`p-1.5 rounded-md text-xs font-bold transition ${
+                viewMode === 'playlist'
+                  ? 'bg-red-600 text-white shadow-xs'
+                  : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+              }`}
+              title="Playlist View"
+            >
+              <Youtube className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => setViewMode('table')}
+              className={`p-1.5 rounded-md text-xs font-bold transition ${
+                viewMode === 'table'
+                  ? 'bg-gray-800 dark:bg-gray-200 text-white dark:text-gray-900 shadow-xs'
+                  : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+              }`}
+              title="Table View"
+            >
+              <List className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Modal Popup Button (Icon Only) */}
+          <button
+            onClick={() => {
+              const targetList = selectedVideoIds.length > 0 
+                ? filteredVideos.filter(v => selectedVideoIds.includes(v.id))
+                : filteredVideos;
+              setWebViewVideos(targetList);
+              setWebViewTitle(channelFilter !== 'all' ? channelFilter : 'YouTube Media Feed');
+              setWebViewChannel(channelFilter !== 'all' ? channelFilter : 'Reward Farm Sync');
+              setShowWebViewModal(true);
+            }}
+            className="p-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 border border-gray-200 dark:border-gray-700 shrink-0"
+            title="Open Playlist Modal"
+          >
+            <Play className="h-4 w-4 fill-current" />
+          </button>
         </div>
       </div>
 
-      {/* Main Table Container with Collapsible Channel Sub-Rows */}
-      <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm" id="videos-table-container">
+      {/* Main Container: Renders Inline YouTube Playlist Drawer OR Admin Table based on viewMode */}
+      <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 overflow-hidden shadow-sm" id="videos-table-container">
         {loading ? (
           <div className="py-24 text-center text-xs text-gray-500 space-y-2">
             <RefreshCw className="h-8 w-8 animate-spin text-red-500 mx-auto" />
@@ -857,7 +760,7 @@ export default function YouTubeLibraryView({
         ) : filteredVideos.length === 0 ? (
           <div className="py-24 text-center max-w-md mx-auto space-y-3">
             <div className="h-12 w-12 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto text-xl">🌾</div>
-            <h3 className="text-sm font-bold text-gray-800">No videos found</h3>
+            <h3 className="text-sm font-bold text-gray-800 dark:text-gray-200">No videos found</h3>
             <p className="text-xs text-gray-500 leading-normal">
               There are no imported public uploads in your library that match the filter criteria. Trigger a synchronization to fetch latest.
             </p>
@@ -869,6 +772,52 @@ export default function YouTubeLibraryView({
               <span>Force Channel Sync</span>
             </button>
           </div>
+        ) : viewMode === 'playlist' ? (
+          /* Exact Native YouTube Playlist Drawer View */
+          <YouTubePlaylistWebView
+            videos={filteredVideos.map(v => ({
+              id: v.id,
+              video_id: v.video_id,
+              title: v.custom_title || v.title,
+              channel_title: v.channel_title,
+              duration_seconds: v.duration_seconds,
+              canonical_url: v.canonical_url,
+              custom_title: v.custom_title,
+              custom_reward_cents: v.custom_reward_cents,
+              attached_campaign_ids: v.attached_campaign_ids,
+              attached_farm_ids: v.attached_farm_ids,
+              is_hidden: v.is_hidden,
+              thumbnails: v.thumbnails
+            }))}
+            playlistTitle={channelFilter !== 'all' ? channelFilter : 'Trading Tutorial For Beginners'}
+            channelName={channelFilter !== 'all' ? channelFilter : 'Thomas Wade'}
+            selectedVideoIds={selectedVideoIds}
+            onToggleSelectVideo={handleSelectOne}
+            onSelectAll={handleSelectAll}
+            onEditVideo={(video) => {
+              const fullVid = filteredVideos.find(v => v.id === video.id);
+              if (fullVid) openEditModal(fullVid);
+            }}
+            onCreateTask={(video) => {
+              setSelectedVideoIds([video.id]);
+              setShowCreateTaskModal(true);
+            }}
+            onAssign={(video) => {
+              const fullVid = filteredVideos.find(v => v.id === video.id);
+              if (fullVid) {
+                setSelectedVideoIds([fullVid.id]);
+                setShowBulkAssignModal(true);
+              }
+            }}
+            onToggleVisibility={(video) => {
+              const fullVid = filteredVideos.find(v => v.id === video.id);
+              if (fullVid) handleToggleHide(fullVid);
+            }}
+            onDeleteVideo={(video) => {
+              handleDeleteVideo(video.id);
+            }}
+            isModal={false}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -921,6 +870,21 @@ export default function YouTubeLibraryView({
                             </div>
 
                             <div className="flex items-center space-x-2">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setWebViewVideos(group.videos);
+                                  setWebViewTitle(channelKey);
+                                  setWebViewChannel(channelKey);
+                                  setShowWebViewModal(true);
+                                }}
+                                className="text-[10px] font-bold px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white transition flex items-center space-x-1"
+                                title="Open Playlist WebView for this channel"
+                              >
+                                <Play className="h-2.5 w-2.5 fill-white text-white" />
+                                <span>Playlist WebView</span>
+                              </button>
+
                               <button
                                 onClick={() => {
                                   const groupIds = group.videos.map(v => v.id);
@@ -1016,7 +980,7 @@ export default function YouTubeLibraryView({
                                 <div className="flex flex-wrap gap-1">
                                   {video.custom_reward_cents && (
                                     <span className="inline-flex px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-100 text-indigo-700 font-mono text-[9px] font-bold">
-                                      {(video.custom_reward_cents / 100).toFixed(2)} GEM Override
+                                      {formatGemAmount(video.custom_reward_cents)} Override
                                     </span>
                                   )}
                                   {video.custom_instructions && (
@@ -1462,6 +1426,25 @@ export default function YouTubeLibraryView({
             </form>
           </div>
         </div>
+      )}
+
+      {/* YouTube Playlist WebView Modal (Exact Mobile WebView Replica) */}
+      {showWebViewModal && (
+        <YouTubePlaylistWebView
+          videos={webViewVideos.map(v => ({
+            id: v.id,
+            video_id: v.video_id,
+            title: v.custom_title || v.title,
+            channel_title: v.channel_title,
+            duration_seconds: v.duration_seconds,
+            canonical_url: v.canonical_url,
+            thumbnails: v.thumbnails
+          }))}
+          playlistTitle={webViewTitle}
+          channelName={webViewChannel}
+          onClose={() => setShowWebViewModal(false)}
+          isModal={true}
+        />
       )}
     </div>
   );
